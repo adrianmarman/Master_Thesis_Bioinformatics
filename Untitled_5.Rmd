@@ -1,0 +1,434 @@
+---
+title: "Analysis_Output_FragPipe_with_entrapment"
+author: "AM"
+date: "2026-05-21"
+output: html_document
+---
+```{r}
+library(dplyr)
+library(stringr)
+library(ggplot2)
+base_path <- "D:/Ultimisimo_FDR_bench_without_PTMs"
+
+# Detectar solo carpetas WF_*
+workflows <- list.dirs(base_path, recursive = FALSE)
+workflows <- workflows[grepl("WF_", basename(workflows))]
+
+list_target <- list()
+list_decoy  <- list()
+
+safe_read_tsv <- function(file){
+  lines <- readLines(file, warn = FALSE)
+  lines <- gsub(";\t", ";", lines)
+  tmp <- tempfile(fileext = ".tsv")
+  writeLines(lines, tmp)
+
+  df <- read.delim(
+    tmp,
+    sep = "\t",
+    header = TRUE,
+    fill = TRUE,
+    quote = "",
+    comment.char = "",
+    check.names = FALSE
+  )
+  return(df)
+}
+
+for (wf in workflows){
+
+  wf_name <- basename(wf)
+  cat("\n====================\n")
+  cat("Workflow:", wf_name, "\n")
+
+  # Buscar directamente los archivos dentro del workflow
+  peptide_target_file <- file.path(wf, "target_peptides.tsv")
+  peptide_decoy_file  <- file.path(wf, "decoy_peptides.tsv")
+
+  if (!file.exists(peptide_target_file) ||
+      !file.exists(peptide_decoy_file)) {
+
+    cat("Missing files in:", wf_name, "\n")
+    next
+  }
+
+  # Leer robustamente
+  df_target <- tryCatch({
+    safe_read_tsv(peptide_target_file)
+  }, error = function(e){
+    cat("ERROR TARGET:", e$message, "\n")
+    return(NULL)
+  })
+
+  df_decoy <- tryCatch({
+    safe_read_tsv(peptide_decoy_file)
+  }, error = function(e){
+    cat("ERROR DECOY:", e$message, "\n")
+    return(NULL)
+  })
+
+  if (is.null(df_target) || is.null(df_decoy)){
+    cat("Skipping workflow\n")
+    next
+  }
+
+  # Añadir metadata
+  df_target <- df_target %>%
+    mutate(
+      workflow = wf_name,
+      type = "Target"
+    )
+
+  df_decoy <- df_decoy %>%
+    mutate(
+      workflow = wf_name,
+      type = "Decoy"
+    )
+
+  # Guardar
+  list_target[[wf_name]] <- df_target
+  list_decoy[[wf_name]]  <- df_decoy
+
+  cat("Loaded successfully\n")
+}
+
+# Combinar datasets
+target_peptide <- bind_rows(list_target)
+decoy_peptide  <- bind_rows(list_decoy)
+# Combinar datasets
+target_peptide  <- bind_rows(list_target)
+decoy_peptide  <- bind_rows(list_decoy)
+
+df_target_peptide <- target_peptide %>%
+  mutate(
+    seq_raw = str_extract(peptide, "(?<=\\.).*(?=\\.)"),
+
+    Charge = as.numeric(str_extract(seq_raw, "[0-9]+$")),
+    seq_nocharge = str_remove(seq_raw, "[0-9]+$"),
+
+    mod_peptide = seq_nocharge,
+
+    # ⭐ LIMPIEZA DEFINITIVA
+    peptide_clean = seq_nocharge %>%
+      # quitar cualquier bloque entre corchetes: [Oxidation], [-17.0265], [Acetyl], etc.
+      str_remove_all("\\[.*?\\]") %>%
+      # quitar cualquier cosa que NO sea una letra A–Z
+      str_replace_all("[^A-Z]", "") %>%
+      # pasar a mayúsculas por si acaso
+      str_to_upper()
+  )
+
+  df_target_peptide <- df_target_peptide %>%
+  mutate(
+    # Clasificación usando peptide_clean
+    starts_KR = str_detect(peptide_clean, "^[KR]"),
+    ends_KR   = str_detect(peptide_clean, "[KR]$"),
+
+    internal_KR = str_detect(
+      ifelse(nchar(peptide_clean) > 2,
+             substr(peptide_clean, 2, nchar(peptide_clean)-1),
+             ""),
+      "[KR]"
+    ),
+
+    group = case_when(
+      starts_KR & !internal_KR & !ends_KR ~ "1A",
+      starts_KR & internal_KR  & !ends_KR ~ "1B",
+      !starts_KR & !internal_KR & !ends_KR ~ "2A",
+      !starts_KR & internal_KR  & !ends_KR ~ "2B",
+      ends_KR ~ "Tryptic",
+      TRUE ~ "Unknown"
+    ),
+  ) 
+  
+  
+
+
+```
+
+```{r}
+
+df_fdr <- df_target_peptide %>%
+  mutate(
+    protein_clean = str_remove(proteinIds, ";$")
+  )
+
+df_fdr <- df_fdr %>%
+  
+  mutate(
+    
+    pyroGlu = str_detect(
+      peptide,
+      "Gln->pyro-Glu"
+    ) |
+    
+    str_detect(
+      peptide,
+      "-17\\.0265"
+    )
+  )
+
+df_export <- df_fdr %>%
+  
+  transmute(
+    
+    pyroGlu=pyroGlu,
+    
+    run = PSMId,
+    
+    peptide = peptide_clean,
+    
+    mod_peptide = mod_peptide,
+    
+    charge = Charge,
+    
+    q_value = `q-value`,
+    
+    PEP = posterior_error_prob,
+    
+    protein = protein_clean,
+    
+    score = score,
+    
+    group = group,
+    
+    workflow = workflow
+  )
+
+library(dplyr)
+library(stringr)
+
+# Crear carpeta de salida
+dir.create("C:/Users/Adrian/Desktop/FDR_bench_II/FDRBench_exports", showWarnings = FALSE)
+
+# -----------------------------
+# EXPORTS NORMALES (1A/1B/2A/2B/Tryptic)
+# -----------------------------
+
+groups <- c("1A", "1B", "2A", "2B", "Tryptic")
+
+workflows <- unique(df_export$workflow)
+
+for (wf in workflows) {
+  
+  for (g in groups) {
+    
+    df_tmp <- df_export %>%
+      
+      filter(
+        workflow == wf,
+        group == g,
+        pyroGlu == FALSE
+      ) %>%
+      
+      arrange(q_value,desc(score))%>%
+      
+      select(
+        run,
+        peptide,
+        mod_peptide,
+        charge,
+        q_value,
+        PEP,
+        protein,
+        score
+      )
+    
+    if (nrow(df_tmp) == 0) next
+    
+    wf_clean <- str_replace_all(wf, "[^A-Za-z0-9]", "_")
+    
+    out_name <- paste0(
+      "C:/Users/Adrian/Desktop/FDR_bench_II/FDRBench_exports/",
+      wf_clean,
+      "_",
+      g,
+      ".tsv"
+    )
+    
+    write.table(
+      df_tmp,
+      file = out_name,
+      sep = "\t",
+      quote = FALSE,
+      row.names = FALSE
+    )
+    
+    cat("Exported:", out_name, "\n")
+  }
+}
+
+# -----------------------------
+# EXPORTS PYROGLU
+# -----------------------------
+
+for (wf in workflows) {
+  
+  df_pyro <- df_export %>%
+    
+    filter(
+      workflow == wf,
+      pyroGlu == TRUE
+    ) %>%
+    
+    arrange(q_value,desc(score)) %>%
+    
+    select(
+      run,
+      peptide,
+      mod_peptide,
+      charge,
+      q_value,
+      PEP,
+      protein,
+      score
+    )
+  
+  if (nrow(df_pyro) == 0) next
+  
+  wf_clean <- str_replace_all(wf, "[^A-Za-z0-9]", "_")
+  
+  out_name <- paste0(
+    "C:/Users/Adrian/Desktop/FDR_bench_II/FDRBench_exports/",
+    wf_clean,
+    "_PyroGlu.tsv"
+  )
+  
+  write.table(
+    df_pyro,
+    file = out_name,
+    sep = "\t",
+    quote = FALSE,
+    row.names = FALSE
+  )
+  
+  cat("Exported:", out_name, "\n")
+}
+```
+```{r}
+base_path <- "C:/Users/Adrian/Desktop/FDR_bench_II/FDP_results"
+
+# Buscar todos los csv
+files <- list.files(
+  base_path,
+  pattern = "fdp_peptide\\.csv$",
+  full.names = TRUE
+)
+
+all_fdp <- list()
+
+for(f in files){
+
+  # Leer csv
+  df <- read.csv(f)
+
+  # Nombre archivo
+  fname <- basename(f)
+
+  # Extraer workflow
+  workflow <- workflow <- case_when(
+  str_detect(fname, "WF_A") ~ "WF_A",
+  str_detect(fname, "WF_B") ~ "WF_B",
+  str_detect(fname, "WF_C") ~ "WF_C",
+  str_detect(fname, "DIANN") ~ "DIANN",
+  TRUE ~ "Unknown"
+)
+
+  # Extraer grupo
+  group <- str_extract(
+    fname,
+    "(1A|1B|2A|2B|PyroGlu|Tryptic)"
+  )
+
+  # Añadir metadata
+  df <- df %>%
+    mutate(
+      workflow = workflow,
+      group = group
+    )
+
+  all_fdp[[fname]] <- df
+}
+
+# Combinar
+df_plot <- bind_rows(all_fdp)
+
+plot_fdr_wf <- function(df, wf_name) {
+
+  df_wf <- df %>% filter(workflow == wf_name)
+
+  # Encontrar el punto más cercano al 1% FDR por grupo
+  wf_1pct <- df_wf %>%
+    group_by(group) %>%
+    slice(which.min(abs(q_value - 0.01))) %>%
+    ungroup() %>%
+    mutate(
+      paired_percent = paired_fdp * 100,
+      lower_percent  = lower_bound_fdp * 100
+    )
+
+  ggplot(df_wf) +
+    geom_line(aes(x = q_value * 100, y = lower_bound_fdp * 100),
+              color = "#00BFC4", size = 1.2) +
+    geom_line(aes(x = q_value * 100, y = paired_fdp * 100),
+              color = "#009E73", size = 1.2) +
+    geom_abline(slope = 1, intercept = 0, linetype = "dotted") +
+    geom_vline(xintercept = 1, linetype = "dashed") +
+    geom_text(
+      data = wf_1pct,
+      aes(
+        x = 1.2, y = 4.5,
+        label = paste0(
+          "Paired: ", round(paired_percent, 2), "%\n",
+          "Lower: ", round(lower_percent, 2), "%"
+        )
+      ),
+      hjust = 0, size = 4
+    ) +
+    facet_wrap(~group) +
+    coord_cartesian(xlim = c(0,5), ylim = c(0,5)) +
+    labs(
+      title = paste0(wf_name, " FDR calibration"),
+      subtitle = "Green = Paired | Blue = Lower bound",
+      x = "FDR threshold (%)",
+      y = "Estimated FDP (%)"
+    ) +
+    theme_bw(base_size = 14)
+}
+
+dir.create("D:/plots_FDR_Bench", showWarnings = FALSE)
+
+wfs <- c("WF_C", "WF_A", "WF_B", "DIANN")
+
+for (wf in wfs) {
+  
+  p <- plot_fdr_wf(df_plot, wf)
+  
+  ggsave(
+    filename = paste0("D:/plots_FDR_Bench/", wf, ".png"),
+    plot = p,
+    width = 14,
+    height = 8,
+    dpi = 300
+  )
+}
+
+
+
+# Ejemplo:
+plot_fdr_wf(df_plot, "WF_C")
+plot_fdr_wf(df_plot, "WF_A")
+plot_fdr_wf(df_plot, "WF_B")
+plot_fdr_wf(df_plot, "DIANN")
+
+
+df_fdr1 <- df_plot %>%
+  group_by(workflow, group) %>%
+  slice(which.min(abs(q_value - 0.01))) %>%
+  select(workflow, group, n_t, n_p, vt, paired_fdp, lower_bound_fdp)
+
+```
+
+
+```
+

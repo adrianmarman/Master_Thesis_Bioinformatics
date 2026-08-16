@@ -1,0 +1,6327 @@
+---
+title: "Experiments_with_library_binded_8_04_26"
+author: "AM"
+date: "2026-04-08"
+output: html_document
+---
+###EXPERIMENT_1(epho_ms2=20,warmup_epho=3,epho_RT_CCS=30,warmup_RT_CCS=3)####: 
+Nicoline_dataset.shape=(438532, 19)
+shsy5y_Luke.shape=(613715, 19)
+stroke_mouse_fractioned.shape=(1428855, 19)
+wt_mouse_cathepsien=(749964, 19)
+binded_library.tsv=(3231066, 19)
+
+#Fragger_to_Alphapeptdeep
+precursor_df.shape=(149043, 14)
+fragment_intensity_df.shape=(2027927, 8)
+
+#Split
+Total unique sequences: 86801
+Train unique sequences: 69440
+Test unique sequences: 17361 
+train_80.shape=(118990, 14)
+test_20.shape=(30053, 14)  
+
+#Deleting Tryptic: 
+train_80_wt_tryp=(111634, 14)
+test_20_wt_tryp=(28151, 14)
+
+#Clasification of the peptides in the test for the validation: 
+The shapes of 1A is: (16532, 14). The shape of 1B is: (6131, 14)
+The shape of 2A is: (4019, 14). The sape of 2B is: (1469, 14)   
+The shape of 1C is: (22663, 14). The shape of 2C is (5488, 14) 
+
+```{r}
+##EXP_1 with the binded library.tsv The transformation from the binded library to AlphaPeptDeep have been completed. 
+library(dplyr)
+library(ggplot2)
+
+setwd("C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_PDF_R")
+pdf("C:/Users/Adrian/Desktop/ALL_PLOTS_EXP1_binded(11_04_26_12_48).pdf", width = 16, height = 12)
+
+base_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_1_binded_11_04_26_12_48/Output_Adrian_script/Metrics"
+
+models <- c("train_80","pretrained")
+datasets <- c("20", "1A", "1B", "1C", "2A", "2B", "2C")
+
+df_list <- list()
+
+for (m in models) {
+  for (d in datasets) {
+
+    file_path <- file.path(
+      base_path,
+      m,
+      "Predicted",
+      d,
+      "predicted_ccs.csv"
+    )
+
+    if (file.exists(file_path)) {
+
+      df <- read.csv(file_path)
+
+      cat("\n====================\n")
+      cat("Model:", m, "| Dataset:", d, "\n")
+      cat("====================\n")
+
+      #ver estructura
+      str(df$mod_sites)
+
+      #ver primeras filas
+      print(head(df$mod_sites))
+
+      df$model <- m
+      df$dataset <- d
+
+      df_list[[paste(m, d)]] <- df
+
+    }
+  }
+}
+
+df_all <- bind_rows(df_list)
+
+table(df_all$dataset, df_all$model)
+
+library(dplyr)
+
+#función R²
+r2_alphapept <- function(obs, pred) {
+  df <- data.frame(obs = obs, pred = pred)
+  df <- df[complete.cases(df), ]  # quitar NA
+  
+  model <- lm(obs ~ pred)  
+  
+  yhat <- predict(model)
+  ybar <- mean(df$obs)
+  
+  ssreg <- sum((yhat - ybar)^2)
+  sstot <- sum((df$obs - ybar)^2)
+  
+  r2 <- ssreg / sstot
+  
+  return(r2)
+}
+
+#tabla resumen
+summary_table <- df_all %>%
+  group_by(model, dataset) %>%
+  summarise(
+    n = n(),
+
+    PCC = mean(PCC, na.rm = TRUE),
+    COS = mean(COS, na.rm = TRUE),
+    SA  = mean(SA, na.rm = TRUE),
+    SPC = mean(SPC, na.rm = TRUE),
+
+    # R² usando rt_norm
+    R2_RT  = r2_alphapept(rt_norm, rt_pred),
+
+    # CCS normal
+    R2_CCS = r2_alphapept(ccs, ccs_pred),
+
+    .groups = "drop"
+  ) %>%
+  arrange(model, dataset)
+
+# VER TABLA
+print(summary_table)
+
+
+
+# Orden datasets
+df_all$dataset <- factor(df_all$dataset,
+                         levels = c("20","1A","1B","1C","2A","2B","2C"))
+
+models_to_plot <- c("pretrained", "train_80")
+
+# Colores
+model_colors <- c(
+  "pretrained" = "#3C5488FF",
+  "train_80"   = "#E64B35FF",
+  "train_1C"   = "#4DBBD5FF",
+  "train_2C"   = "#00A087FF"
+)
+
+
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+  
+  for (m in models_to_plot) {
+    
+    df_model <- df_all %>% filter(model == m)
+    
+    # N por dataset
+    n_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(n = n(), .groups = "drop")
+    
+    # MEDIANAS 
+    median_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(med = median(.data[[metric]], na.rm = TRUE), .groups = "drop")
+    
+    # Zoom dinámico
+    y_min <- 0.55
+    y_max <- max(df_model[[metric]], na.rm = TRUE)
+    
+    p <- ggplot(df_model, aes(x = dataset, y = .data[[metric]])) +
+      
+      geom_violin(fill = model_colors[m], alpha = 0.7, trim = FALSE) +
+      
+      geom_boxplot(width = 0.12, fill = "white", outlier.shape = NA) +
+      
+      stat_summary(fun = median, geom = "point",
+                   size = 2.5, color = "black") +
+      
+      geom_text(data = median_labels,
+                aes(x = dataset,
+                    y = med + 0.012,
+                    label = round(med, 3)),
+                size = 3,
+                fontface = "bold") +
+      
+      geom_text(data = n_labels,
+                aes(x = dataset,
+                    y = y_max + 0.005,
+                    label = paste0("N=", n)),
+                size = 3) +
+      
+      coord_cartesian(ylim = c(y_min, 1)) +
+      
+      geom_hline(yintercept = 0.9, linetype = "dashed", color = "gray70") +
+      labs(
+        title = paste(metric, "-", m),
+        x = "Dataset",
+        y = metric
+      ) +
+      
+      theme_minimal(base_size = 12) +
+      theme(
+        plot.title = element_text(hjust = 0.5, face = "bold"),
+        panel.grid.minor = element_blank()
+      )
+    
+    print(p)
+  }
+}
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_rt <- ggplot(df_model, aes(x = rt_norm, y = rt_pred, color = dataset)) +
+    
+    geom_point(alpha = 0.3, size = 1) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+   scale_color_manual(values = c(
+  "20" = "#000000",   # negro
+  "1A" = "#E69F00",   # naranja
+  "1B" = "#56B4E9",   # azul claro
+  "1C" = "#009E73",   # verde
+  "2A" = "#F0E442",   # amarillo
+  "2B" = "#0072B2",  # azul oscuro
+  "2C" = "#D55E00"    # rojo
+   )) +
+    
+    labs(
+      title = paste("RT Prediction -", m),
+      x = "Observed RT (rt_norm)",
+      y = "Predicted RT",
+      color = "Dataset"   
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold"),
+      legend.position = "right"
+    )
+  
+  print(p_rt)
+  
+}
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_ccs <- ggplot(df_model, aes(x = ccs, y = ccs_pred, color = dataset)) +
+    
+    geom_point(alpha = 0.6, size = 1) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+     
+   scale_color_manual(values = c(
+  "20" = "#000000",   # negro
+  "1A" = "#E69F00",   # naranja
+  "1B" = "#56B4E9",   # azul claro
+  "1C" = "#009E73",   # verde
+  "2A" = "#F0E442",   # amarillo
+  "2B" = "#0072B2",  # azul oscuro
+  "2C" = "#D55E00"    # rojo
+   )) + 
+    
+    labs(
+      title = paste("CCS Prediction -", m),
+      x = "Observed CCS",
+      y = "Predicted CCS",
+      color = "Dataset"
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold"),
+      legend.position = "right"
+    )
+  
+  print(p_ccs)
+}
+
+
+library(dplyr)
+library(ggplot2)
+library(stringr)
+
+# =========================
+# 1. Filtrar casos malos (opcional)
+# =========================
+bad_cases <- df_all %>%
+  filter(PCC < 0.9)
+
+# =========================
+# 2. Añadir variables (UNA sola vez)
+# =========================
+df_all <- df_all %>%
+  mutate(
+    n_KR = str_count(sequence, "[KR]"),
+    has_KR_start = grepl("^[KR]", sequence),
+    has_KR_end = grepl("[KR]$", sequence)
+  )
+
+# Convertir a factor
+df_all$n_KR <- as.factor(df_all$n_KR)
+df_all$charge <- as.factor(df_all$charge)
+df_all$model <- as.factor(df_all$model)
+df_all$dataset <- as.factor(df_all$dataset)
+
+# =========================
+# 3. PCC vs n_KR (por modelo)
+# =========================
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+
+  # =========================
+  # 3. metric vs n_KR (por modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (per model)"))
+  )
+
+  # =========================
+  # 4. metric vs n_KR (dataset + modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (dataset + model)"))
+  )
+
+  # =========================
+  # 5. Curva de medianas 
+  # =========================
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(n_KR)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "median vs n_KR"))
+  )
+
+  # =========================
+  # 6. metric vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (per model)"))
+  )
+
+  # =========================
+  # 7. metric vs charge + dataset
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (dataset + model)"))
+  )
+
+  # =========================
+  # 8. Interacción charge + n_KR
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "interaction: charge × n_KR"))
+  )
+
+  # =========================
+  # 9. FULL (modelo × dataset) 
+  # =========================
+ 
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge and n_KR (model × dataset)"))
+  )
+
+  # =========================
+  # MODELO LINEAL (CORREGIDO)
+  # =========================
+  formula <- as.formula(paste(metric, "~ charge * n_KR + dataset + model"))
+  model_lm <- lm(formula, data = df_all)
+
+  print(summary(model_lm))
+
+  # =========================
+  # Curva de medianas vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(charge)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(
+        title = paste("Median", metric, "vs charge (per model)"),
+        x = "Charge",
+        y = metric
+      )
+  )
+
+  # =========================
+  # Heatmap distribución
+  # =========================
+  df_subset <- df_all %>%
+    filter(dataset %in% c("2A","2B","2C","1A","1B","1C","20"))
+
+  df_counts <- df_subset %>%
+    group_by(dataset, charge, n_KR, model) %>%
+    summarise(count = n(), .groups = "drop") %>%
+    group_by(dataset) %>%
+    mutate(prop = count / sum(count))
+
+  print(
+    ggplot(df_counts, aes(x = n_KR, y = charge, fill = prop)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = count), size = 3) +
+      facet_grid(model ~ dataset) +
+      scale_fill_gradient(low = "white", high = "blue") +
+      theme_minimal() +
+      labs(
+        title = paste("Peptide distribution -", metric),
+        x = "Number of K/R",
+        y = "Charge",
+        fill = "Proportion"
+      )
+  )
+
+ 
+
+  # =========================
+  # Interacción (líneas)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(n_KR)),
+                       y = .data[[metric]],
+                       color = charge,
+                       group = charge)) +
+      stat_summary(fun = median, geom = "line", linewidth = 1.2) +
+      stat_summary(fun = median, geom = "point", size = 2.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(
+        title = paste("Interaction: Charge × K/R on", metric),
+        x = "Number of K/R",
+        y = paste("Median", metric),
+        color = "Charge"
+      )
+  )
+
+  # =========================
+  # Heatmap FULL (model × dataset)
+  # =========================
+  df_metric_full <- df_all %>%
+    group_by(model, dataset, charge, n_KR) %>%
+    summarise(
+      value = median(.data[[metric]]),
+      .groups = "drop"
+    )
+
+  print(
+    ggplot(df_metric_full, aes(x = n_KR, y = charge, fill = value)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = round(value, 2)), size = 3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(title = paste("Heatmap median PCC"),
+        fill = metric)
+  )
+
+}
+
+
+
+#########STRUCTURE ANALYSIS##############
+structure_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_1_binded_11_04_26_12_48/Output_Adrian_script/Structure_training_dataset"
+
+train_names <- c("train_80")
+
+structure_list <- list()
+
+for (name in train_names) {
+  
+  file_path <- file.path(structure_path, paste0(name, ".csv"))
+  
+  if (file.exists(file_path)) {
+    
+    df <- read.csv(file_path)
+    
+    df$model <- name
+    
+    structure_list[[name]] <- df
+  }
+}
+
+structure_all <- bind_rows(structure_list)
+
+structure_all <- structure_all %>%
+  rename(
+    n_KR = KR_count
+  )
+
+structure_all$n_KR <- as.factor(structure_all$n_KR)
+structure_all$charge <- as.factor(structure_all$charge)
+
+ggplot(structure_all, aes(x = n_KR, y = charge, fill = count)) +
+  
+  geom_tile(color = "white") +
+  
+  geom_text(aes(label = count), size = 3) +
+  
+  facet_wrap(~model) +
+  
+  scale_fill_gradient(low = "white", high = "red") +
+  
+  theme_minimal(base_size = 12) +
+  
+  labs(
+    title = "Training structure (K/R vs Charge)",
+    x = "Number of K/R",
+    y = "Charge",
+    fill = "Count"
+  )
+
+
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+
+
+# -----------------------------
+# 1. Selección de secuencias GOOD / BAD
+# -----------------------------
+
+df_ref <- df_all %>% 
+  filter(model == "train_80", dataset == "20")
+
+# GOOD (K/R = 0, mejor PCC medio, con ≥2 cargas)
+good_seq <- df_ref %>%
+  filter(n_KR == 0) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(desc(mean_PCC)) %>%
+  slice(1) %>%
+  pull(sequence)
+
+# BAD (K/R = 2, peor PCC medio, con ≥2 cargas)
+bad_seq <- df_ref %>%
+  filter(n_KR == 2) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(mean_PCC) %>%
+  slice(1) %>%
+  pull(sequence)
+
+print(good_seq)
+print(bad_seq)
+
+# -----------------------------
+# 2. Expandir a modelos y cargas
+# -----------------------------
+
+models <- c("train_80")
+
+good_all <- df_all %>%
+  filter(sequence == good_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+bad_all <- df_all %>%
+  filter(sequence == bad_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+# DEBUG
+print(good_all %>% count(model, charge))
+print(bad_all  %>% count(model, charge))
+
+# -----------------------------
+# 3. Función mirror plot
+# -----------------------------
+
+mirror_plot <- function(real_int, pred_int, title="") {
+  
+  keep <- real_int > 0 | pred_int > 0
+  
+  df <- data.frame(
+    ion = 1:sum(keep),
+    real = real_int[keep],
+    pred = pred_int[keep]
+  )
+  
+  ggplot(df) +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = real),
+                 color = "blue") +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = -pred),
+                 color = "red", alpha = 0.6) +
+    geom_hline(yintercept = 0) +
+    labs(title = title,
+         x = "Fragments",
+         y = "Intensity") +
+    theme_minimal()
+}
+
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+load_predicted_ms2 <- function(model, dataset="20") {
+  read.csv(file.path(base_path, model, "Predicted", dataset, "predicted_ms2.csv"))
+}
+
+load_full_intensity_ms2 <- function() {
+  read.csv(file.path(base_path, "..", "Fragment_intensity", "fragment_intensities.csv"))
+}
+
+fragment_intensity_full <- load_full_intensity_ms2()
+
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+fragment_intensity_full <- load_full_intensity_ms2()
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+
+# -----------------------------
+# 5. LOOP
+# -----------------------------
+
+for (m in models) {
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  # -------- GOOD --------
+  rows <- good_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_good[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+  
+  # -------- BAD --------
+  rows <- bad_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_bad[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+}
+
+# -----------------------------
+# 6. PLOTS FINALES
+# -----------------------------
+
+final_plot <- 
+  wrap_plots(plots_good, nrow = 1) /
+  wrap_plots(plots_bad,  nrow = 1)
+
+print(final_plot)
+
+####Enntropy#
+
+calc_entropy <- function(intensities) {
+  
+  # quitar ceros y NA
+  intensities <- intensities[!is.na(intensities)]
+  intensities <- intensities[intensities > 0]
+  
+  # evitar vector vacío
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  # normalizar a probabilidades
+  p <- intensities / sum(intensities)
+  
+  # calcular entropía
+  entropy <- -sum(p * log(p))
+  
+  
+  return(entropy)
+}
+
+entropy_results <- data.frame()
+
+
+get_entropy_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    entropy_real = calc_entropy(real_int),
+    entropy_pred = calc_entropy(pred_int)
+  )
+}
+
+df_all$entropy_real <- NA
+df_all$entropy_pred <- NA
+
+df_all$delta_entropy <- NA
+df_all$abs_delta_entropy <- NA
+
+for (m in unique(df_all$model)) {
+  
+  cat("Processing model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    row <- df_all[i, ]
+    
+    ent <- get_entropy_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$entropy_real[i] <- ent$entropy_real
+    df_all$entropy_pred[i] <- ent$entropy_pred
+    
+  
+    delta_entropy <- ent$entropy_pred - ent$entropy_real
+    
+    df_all$delta_entropy[i]     <- delta_entropy
+    df_all$abs_delta_entropy[i] <- abs(delta_entropy)
+  }
+}
+
+df_plot_1 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    entropy_real  = median(entropy_real, na.rm = TRUE),
+    entropy_pred  = median(entropy_pred, na.rm = TRUE),
+    delta_entropy = median(abs_delta_entropy, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(entropy_real, entropy_pred),
+    names_to = "type",
+    values_to = "entropy"
+  ) %>%
+  mutate(
+    label = ifelse(type == "entropy_pred",
+                   paste0("Δ=", round(delta_entropy, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_1, aes(x = n_KR, y = entropy, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+calc_sparsity <- function(intensities) {
+  
+  intensities <- intensities[!is.na(intensities)]
+  
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  sparsity <- sum(intensities == 0) / length(intensities)
+  
+  return(sparsity)
+}
+
+get_sparsity_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    sparsity_real = calc_sparsity(real_int),
+    sparsity_pred = calc_sparsity(pred_int)
+  )
+}
+
+# Inicializar columnas
+df_all$sparsity_real <- NA
+df_all$sparsity_pred <- NA
+
+# Loop igual que entropy
+for (m in unique(df_all$model)) {
+  
+  cat("Processing sparsity for model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    
+    row <- df_all[i, ]
+    
+    sp <- get_sparsity_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$sparsity_real[i] <- sp$sparsity_real
+    df_all$sparsity_pred[i] <- sp$sparsity_pred
+    
+    delta_sparsity <- sp$sparsity_pred - sp$sparsity_real
+    
+    df_all$delta_sparsity[i]     <- delta_sparsity
+    df_all$abs_delta_sparsity[i] <- abs(delta_sparsity)
+  }
+}
+
+df_plot_2 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    sparsity_real  = median(sparsity_real, na.rm = TRUE),
+    sparsity_pred  = median(sparsity_pred, na.rm = TRUE),
+    delta_sparsity = median(abs_delta_sparsity, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+  cols = c(sparsity_real, sparsity_pred),
+  names_to = "type",
+  values_to = "sparsity"
+) %>%
+  mutate(
+    label = ifelse(type == "sparsity_pred",
+                   paste0("Δ=", round(delta_sparsity, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_2, aes(x = n_KR, y = sparsity, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+
+####Correlations Study#### 
+df_metrics=df_all%>% group_by(model, n_KR, charge) %>%
+  summarise(mean_PCC=mean(PCC, na.rm=TRUE), mean_sparsity_pred=mean(sparsity_pred, na.rm=TRUE), mean_sparsity_real=mean(sparsity_real, na.rm=TRUE), 
+            mean_entropy_pred=mean(entropy_pred, na.rm=TRUE), mean_entropy_real=mean(entropy_real,na.rm=TRUE), 
+            .groups="drop")
+
+df_metrics_final=df_metrics %>% left_join(structure_all, by=c("model", "n_KR", "charge"))
+df_metrics_final=df_metrics_final %>% filter(model=="train_80")
+
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$count)
+
+ggplot(df_metrics_final, aes(x = mean_sparsity_real, y = mean_PCC)) +
+  geom_point(size = 3, color = "steelblue") +
+  geom_smooth(method = "lm", se = FALSE, color = "red") +
+  
+  geom_text(aes(label = paste0("K/R=", n_KR, ", z=", charge)),
+            vjust = -0.8, size = 3) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "PCC vs Spectral Sparsity (REAL)",
+    x = "Mean Sparsity (Real)",
+    y = "Mean PCC"
+  )
+
+ggplot(df_metrics_final, 
+       aes(x = mean_sparsity_real, 
+           y = mean_PCC,
+           color = factor(charge),
+           size = count)) +
+
+  geom_point(alpha = 0.9) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+
+  theme_minimal() +
+
+  labs(
+    title = "PCC vs Sparsity (Real)",
+    x = "Mean Sparsity",
+    y = "Mean PCC",
+    color = "Charge",
+    size = "Train count"
+  )
+dev.off()
+
+
+```
+
+The number of rows of plaque_Nicoline is:
+(438532, 19)
+The number of rows of shsy5y_Luke is:
+(613715, 19)
+The number of rows of stroke_mouse_fractioned is:
+(1428855, 19)
+The number of rows of wt_mouse_cathepsine is:
+(749964, 19)
+The libraries are binding
+The libraries have been binded
+The shape of the binded library is: (3231066, 19)
+The transformation from the binded library to AlphaPeptDeep have been completed
+and the shape of the precursor data.frame is (149043, 14)
+The shape of fragment_Intensity is: (2027927, 8)
+The splitting of the precursor_df is performing
+Total unique sequences: 86801
+Train unique sequences: 69440
+Test unique sequences: 17361 
+The splitted has been completed
+and the sahpe of train_80 is: (118990, 14)
+The shape of test_20 is: (30053, 14)      
+Deleting tRyptycs peptides in train.df and test.df in order to introduce bias to the models to N-Terminomics datasets
+The Deletion has been finished and the shape of train_80 without tryptic peptides is:
+(111634, 14)and the sahpe in test_20 without tryptic peptides is:
+(28151, 14)
+Performing to a clasification of the peptides in order to analyze them in the internal Validation
+The shapes of 1A is: (16532, 14). The shape of 1B is: (6131, 14)
+The shape of 2A is: (4019, 14). The sape of 2B is: (1469, 14)   
+The shape of 1C is: (22663, 14). The shape of 2C is (5488, 14)  
+The traininig is starting right now
+```{r}
+##EXP_2 with the binded library.tsv The transformation from the binded library to AlphaPeptDeep have been completed. 
+library(dplyr)
+library(ggplot2)
+
+setwd("C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_PDF_R")
+pdf("C:/Users/Adrian/Desktop/ALL_PLOTS_EXP2_binded(12_04_26_2_06).pdf", width = 16, height = 12)
+
+
+base_path <- "C:/Users/Adrian/Desktop/OneDrive_UAB_copy/TFM_AM/Output_python/Output_Adrian_script_EXP_2_binded_12_04_26_2_06/Output_Adrian_script_EXP_2_12_04_26_2_06/Metrics"
+
+models <- c("train_80","pretrained")
+datasets <- c("20", "1A", "1B", "1C", "2A", "2B", "2C")
+
+df_list <- list()
+
+for (m in models) {
+  for (d in datasets) {
+
+    file_path <- file.path(
+      base_path,
+      m,
+      "Predicted",
+      d,
+      "predicted_ccs.csv"
+    )
+
+    if (file.exists(file_path)) {
+
+      df <- read.csv(file_path)
+
+      cat("\n====================\n")
+      cat("Model:", m, "| Dataset:", d, "\n")
+      cat("====================\n")
+
+      #ver estructura
+      str(df$mod_sites)
+
+      #ver primeras filas
+      print(head(df$mod_sites))
+
+      df$model <- m
+      df$dataset <- d
+
+      df_list[[paste(m, d)]] <- df
+
+    }
+  }
+}
+
+df_all <- bind_rows(df_list)
+
+table(df_all$dataset, df_all$model)
+
+library(dplyr)
+
+#función R²
+r2_alphapept <- function(obs, pred) {
+  df <- data.frame(obs = obs, pred = pred)
+  df <- df[complete.cases(df), ]  # quitar NA
+  
+  model <- lm(obs ~ pred)  
+  
+  yhat <- predict(model)
+  ybar <- mean(df$obs)
+  
+  ssreg <- sum((yhat - ybar)^2)
+  sstot <- sum((df$obs - ybar)^2)
+  
+  r2 <- ssreg / sstot
+  
+  return(r2)
+}
+
+#tabla resumen
+summary_table <- df_all %>%
+  group_by(model, dataset) %>%
+  summarise(
+    n = n(),
+
+    PCC = mean(PCC, na.rm = TRUE),
+    COS = mean(COS, na.rm = TRUE),
+    SA  = mean(SA, na.rm = TRUE),
+    SPC = mean(SPC, na.rm = TRUE),
+
+    # R² usando rt_norm
+    R2_RT  = r2_alphapept(rt_norm, rt_pred),
+
+    # CCS normal
+    R2_CCS = r2_alphapept(ccs, ccs_pred),
+
+    .groups = "drop"
+  ) %>%
+  arrange(model, dataset)
+
+# VER TABLA
+print(summary_table)
+
+
+
+# Orden datasets
+df_all$dataset <- factor(df_all$dataset,
+                         levels = c("20","1A","1B","1C","2A","2B","2C"))
+
+models_to_plot <- c("pretrained", "train_80")
+
+# Colores
+model_colors <- c(
+  "pretrained" = "#3C5488FF",
+  "train_80"   = "#E64B35FF",
+  "train_1C"   = "#4DBBD5FF",
+  "train_2C"   = "#00A087FF"
+)
+
+
+metrics <- c("PCC", "COS")
+
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+  
+  for (m in models_to_plot) {
+    
+    df_model <- df_all %>% filter(model == m)
+    
+    # N por dataset
+    n_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(n = n(), .groups = "drop")
+    
+    # Medianas
+    median_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(med = median(.data[[metric]], na.rm = TRUE), .groups = "drop")
+    
+    # Zoom dinámico
+    y_min <- 0.55
+    y_max <- max(df_model[[metric]], na.rm = TRUE)
+    
+    p <- ggplot(df_model, aes(x = dataset, y = .data[[metric]])) +
+      
+      geom_violin(fill = model_colors[m], alpha = 0.7, trim = FALSE) +
+      geom_boxplot(width = 0.12, fill = "white", outlier.shape = NA) +
+      stat_summary(fun = median, geom = "point",
+                   size = 2.5, color = "black") +
+      
+      geom_text(data = median_labels,
+                aes(x = dataset,
+                    y = med + 0.012,
+                    label = round(med, 3)),
+                size = 3,
+                fontface = "bold") +
+      
+      geom_text(data = n_labels,
+                aes(x = dataset,
+                    y = y_max + 0.005,
+                    label = paste0("N=", n)),
+                size = 3) +
+      
+      coord_cartesian(ylim = c(y_min, 1)) +
+      geom_hline(yintercept = 0.9, linetype = "dashed", color = "gray70") +
+      
+      labs(
+        title = paste(metric, "-", m),
+        x = "Dataset",
+        y = metric
+      ) +
+      
+      theme_minimal(base_size = 12) +
+      theme(
+        plot.title = element_text(hjust = 0.5, face = "bold"),
+        panel.grid.minor = element_blank()
+      )
+    
+    print(p)
+    
+    # ⭐ EXPORTACIÓN AUTOMÁTICA
+    out_name <- paste0("D:/Approach2_", metric, "_", m, ".png")
+    
+    ggsave(
+      filename = out_name,
+      plot = p,
+      width = 8,
+      height = 5,
+      dpi = 300
+    )
+    
+    message("✔ Guardado: ", out_name)
+  }
+}
+
+
+library(dplyr)
+library(ggplot2)
+
+library(ggpmisc)
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_rt <- ggplot(df_model, aes(x = rt_norm, y = rt_pred)) +
+    
+    geom_point(alpha = 0.3, size = 1, color = "grey40") +
+    
+    geom_smooth(method = "lm", se = FALSE, color = "red", size = 0.8) +
+    
+    stat_poly_eq(
+      aes(label = paste(..eq.label.., ..rr.label.., sep = "~~~")),
+      formula = y ~ x,
+      parse = TRUE,
+      size = 4,
+      color = "black"
+    ) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+    labs(
+      title = paste("RT Prediction -", m),
+      x = "Observed RT (rt_norm)",
+      y = "Predicted RT"
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold")
+    )
+  
+  print(p_rt)
+  
+  # Exportación directa a D:/
+  ggsave(
+    filename = paste0("D:/Approach2_scatter_RT_", m, ".png"),
+    plot = p_rt,
+    width = 8,
+    height = 5,
+    dpi = 300
+  )
+}
+
+library(ggpmisc)
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_ccs <- ggplot(df_model, aes(x = ccs, y = ccs_pred)) +
+    
+    geom_point(alpha = 0.3, size = 1, color = "grey40") +
+    
+    geom_smooth(method = "lm", se = FALSE, color = "red", size = 0.8) +
+    
+    stat_poly_eq(
+      aes(label = paste(..eq.label.., ..rr.label.., sep = "~~~")),
+      formula = y ~ x,
+      parse = TRUE,
+      size = 4,
+      color = "black"
+    ) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+    labs(
+      title = paste("CCS Prediction -", m),
+      x = "Observed CCS",
+      y = "Predicted CCS"
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold")
+    )
+  
+  print(p_ccs)
+  
+  # Exportación directa a D:/
+  ggsave(
+    filename = paste0("D:/Approach2_scatter_CCS_", m, ".png"),
+    plot = p_ccs,
+    width = 8,
+    height = 5,
+    dpi = 300
+  )
+}
+
+
+library(dplyr)
+library(ggplot2)
+library(stringr)
+
+# =========================
+# 1. Filtrar casos malos (opcional)
+# =========================
+bad_cases <- df_all %>%
+  filter(PCC < 0.9)
+
+# =========================
+# 2. Añadir variables (UNA sola vez)
+# =========================
+df_all <- df_all %>%
+  mutate(
+    n_KR = str_count(sequence, "[KR]"),
+    has_KR_start = grepl("^[KR]", sequence),
+    has_KR_end = grepl("[KR]$", sequence)
+  )
+
+# Convertir a factor
+df_all$n_KR <- as.factor(df_all$n_KR)
+df_all$charge <- as.factor(df_all$charge)
+df_all$model <- as.factor(df_all$model)
+df_all$dataset <- as.factor(df_all$dataset)
+
+# =========================
+# 3. PCC vs n_KR (por modelo)
+# =========================
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+
+  # =========================
+  # 3. metric vs n_KR (por modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (per model)"))
+  )
+
+  # =========================
+  # 4. metric vs n_KR (dataset + modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (dataset + model)"))
+  )
+
+  # =========================
+  # 5. Curva de medianas 
+  # =========================
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(n_KR)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "median vs n_KR"))
+  )
+
+  # =========================
+  # 6. metric vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (per model)"))
+  )
+
+  # =========================
+  # 7. metric vs charge + dataset
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (dataset + model)"))
+  )
+
+  # =========================
+  # 8. Interacción charge + n_KR
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "interaction: charge × n_KR"))
+  )
+
+  # =========================
+  # 9. FULL (modelo × dataset) 
+  # =========================
+ 
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge and n_KR (model × dataset)"))
+  )
+
+  # =========================
+  # MODELO LINEAL (CORREGIDO)
+  # =========================
+  formula <- as.formula(paste(metric, "~ charge * n_KR + dataset + model"))
+  model_lm <- lm(formula, data = df_all)
+
+  print(summary(model_lm))
+
+  # =========================
+  # Curva de medianas vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(charge)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(
+        title = paste("Median", metric, "vs charge (per model)"),
+        x = "Charge",
+        y = metric
+      )
+  )
+
+  # =========================
+  # Heatmap distribución
+  # =========================
+  df_subset <- df_all %>%
+    filter(dataset %in% c("2A","2B","2C","1A","1B","1C","20"))
+
+  df_counts <- df_subset %>%
+    group_by(dataset, charge, n_KR, model) %>%
+    summarise(count = n(), .groups = "drop") %>%
+    group_by(dataset) %>%
+    mutate(prop = count / sum(count))
+
+  print(
+    ggplot(df_counts, aes(x = n_KR, y = charge, fill = prop)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = count), size = 3) +
+      facet_grid(model ~ dataset) +
+      scale_fill_gradient(low = "white", high = "blue") +
+      theme_minimal() +
+      labs(
+        title = paste("Peptide distribution -", metric),
+        x = "Number of K/R",
+        y = "Charge",
+        fill = "Proportion"
+      )
+  )
+
+ 
+
+  # =========================
+  # Interacción (líneas)
+  # =========================
+p <- ggplot(df_all, aes(
+    x = as.numeric(as.character(n_KR)),
+    y = .data[[metric]],
+    color = charge,
+    group = charge
+  )) +
+  stat_summary(fun = median, geom = "line", linewidth = 1.2) +
+  stat_summary(fun = median, geom = "point", size = 2.5) +
+  facet_wrap(~model) +
+  theme_minimal() +
+  labs(
+    title = paste("Interaction: Charge × K/R on", metric, "(Approach_2)"),
+    x = "Number of K/R",
+    y = paste("Median", metric),
+    color = "Charge"
+  )
+
+# Exportar a PNG en D:
+ggsave(
+  filename = paste0("D:/Approach_2_Interaction_Charge_KR_", metric, ".png"),
+  plot = p,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+}
+
+  # =========================
+  # Heatmap FULL (model × dataset)
+  # =========================
+ metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+  
+  for (m in models_to_plot) {
+    
+    df_metric_full <- df_all %>%
+      filter(model == m) %>%
+      group_by(model, dataset, charge, n_KR) %>%
+      summarise(
+        value = median(.data[[metric]], na.rm = TRUE),
+        .groups = "drop"
+      )
+    
+    p <- ggplot(df_metric_full, aes(x = n_KR, y = charge, fill = value)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = round(value, 2)), size = 3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(
+        title = paste("Heatmap median", metric, "-", m),
+        x = "Number of K/R",
+        y = "Charge",
+        fill = metric
+      )
+    
+    print(p)
+    
+    # Exportación automática
+    ggsave(
+      filename = paste0("D:/Approach2_heatmap_", metric, "_", m, ".png"),
+      plot = p,
+      width = 10,
+      height = 6,
+      dpi = 300
+    )
+    
+    message("✔ Guardado: ", paste0("D:/Approach2_heatmap_", metric, "_", m, ".png"))
+  }
+}
+
+#########STRUCTURE ANALYSIS##############
+structure_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_2_binded_12_04_26_2_06/Output_Adrian_script_EXP_2_12_04_26_2_06/Structure_training_dataset"
+
+train_names <- c("train_80")
+
+structure_list <- list()
+
+for (name in train_names) {
+  
+  file_path <- file.path(structure_path, paste0(name, ".csv"))
+  
+  if (file.exists(file_path)) {
+    
+    df <- read.csv(file_path)
+    
+    df$model <- name
+    
+    structure_list[[name]] <- df
+  }
+}
+
+structure_all <- bind_rows(structure_list)
+
+structure_all <- structure_all %>%
+  rename(
+    n_KR = KR_count
+  )
+
+structure_all$n_KR <- as.factor(structure_all$n_KR)
+structure_all$charge <- as.factor(structure_all$charge)
+
+# Heatmap de estructura del entrenamiento (Approach_2)
+
+p_structure <- ggplot(structure_all, aes(x = n_KR, y = charge, fill = count)) +
+  
+  geom_tile(color = "white") +
+  
+  geom_text(aes(label = count), size = 3) +
+  
+  facet_wrap(~model) +
+  
+  scale_fill_gradient(low = "white", high = "red") +
+  
+  theme_minimal(base_size = 12) +
+  
+  labs(
+    title = "Training structure (K/R vs Charge) - Approach_2",
+    x = "Number of K/R",
+    y = "Charge",
+    fill = "Count"
+  )
+
+# Mostrar en pantalla
+print(p_structure)
+
+# Exportación automática
+ggsave(
+  filename = "D:/Approach2_training_structure_KR_charge.png",
+  plot = p_structure,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+message("✔ Guardado en: D:/Approach2_training_structure_KR_charge.png")
+
+
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+
+
+# -----------------------------
+# 1. Selección de secuencias GOOD / BAD
+# -----------------------------
+
+df_ref <- df_all %>% 
+  filter(model == "train_80", dataset == "20")
+
+# GOOD (K/R = 0, mejor PCC medio, con ≥2 cargas)
+good_seq <- df_ref %>%
+  filter(n_KR == 0) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(desc(mean_PCC)) %>%
+  slice(1) %>%
+  pull(sequence)
+
+# BAD (K/R = 2, peor PCC medio, con ≥2 cargas)
+bad_seq <- df_ref %>%
+  filter(n_KR == 2) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(mean_PCC) %>%
+  slice(1) %>%
+  pull(sequence)
+
+print(good_seq)
+print(bad_seq)
+
+# -----------------------------
+# 2. Expandir a modelos y cargas
+# -----------------------------
+
+models <- c("train_80")
+
+good_all <- df_all %>%
+  filter(sequence == good_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+bad_all <- df_all %>%
+  filter(sequence == bad_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+# DEBUG
+print(good_all %>% count(model, charge))
+print(bad_all  %>% count(model, charge))
+
+# -----------------------------
+# 3. Función mirror plot
+# -----------------------------
+
+mirror_plot <- function(real_int, pred_int, title="") {
+  
+  keep <- real_int > 0 | pred_int > 0
+  
+  df <- data.frame(
+    ion = 1:sum(keep),
+    real = real_int[keep],
+    pred = pred_int[keep]
+  )
+  
+  ggplot(df) +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = real),
+                 color = "blue") +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = -pred),
+                 color = "red", alpha = 0.6) +
+    geom_hline(yintercept = 0) +
+    labs(title = title,
+         x = "Fragments",
+         y = "Intensity") +
+    theme_minimal()
+}
+
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+load_predicted_ms2 <- function(model, dataset="20") {
+  read.csv(file.path(base_path, model, "Predicted", dataset, "predicted_ms2.csv"))
+}
+
+load_full_intensity_ms2 <- function() {
+  read.csv(file.path(base_path, "..", "Fragment_intensity", "fragment_intensities.csv"))
+}
+
+fragment_intensity_full <- load_full_intensity_ms2()
+
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+fragment_intensity_full <- load_full_intensity_ms2()
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+
+# -----------------------------
+# 5. LOOP
+# -----------------------------
+
+for (m in models) {
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  # -------- GOOD --------
+  rows <- good_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_good[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+  
+  # -------- BAD --------
+  rows <- bad_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_bad[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+}
+
+# -----------------------------
+# 6. PLOTS FINALES
+# -----------------------------
+
+final_plot <- 
+  wrap_plots(plots_good, nrow = 1) /
+  wrap_plots(plots_bad,  nrow = 1)
+
+print(final_plot)
+
+####Enntropy#
+
+calc_entropy <- function(intensities) {
+  
+  # quitar ceros y NA
+  intensities <- intensities[!is.na(intensities)]
+  intensities <- intensities[intensities > 0]
+  
+  # evitar vector vacío
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  # normalizar a probabilidades
+  p <- intensities / sum(intensities)
+  
+  # calcular entropía
+  entropy <- -sum(p * log(p))
+  
+  
+  return(entropy)
+}
+
+entropy_results <- data.frame()
+
+
+get_entropy_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    entropy_real = calc_entropy(real_int),
+    entropy_pred = calc_entropy(pred_int)
+  )
+}
+
+df_all$entropy_real <- NA
+df_all$entropy_pred <- NA
+
+df_all$delta_entropy <- NA
+df_all$abs_delta_entropy <- NA
+
+for (m in unique(df_all$model)) {
+  
+  cat("Processing model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    row <- df_all[i, ]
+    
+    ent <- get_entropy_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$entropy_real[i] <- ent$entropy_real
+    df_all$entropy_pred[i] <- ent$entropy_pred
+    
+  
+    delta_entropy <- ent$entropy_pred - ent$entropy_real
+    
+    df_all$delta_entropy[i]     <- delta_entropy
+    df_all$abs_delta_entropy[i] <- abs(delta_entropy)
+  }
+}
+
+df_plot_1 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    entropy_real  = median(entropy_real, na.rm = TRUE),
+    entropy_pred  = median(entropy_pred, na.rm = TRUE),
+    delta_entropy = median(abs_delta_entropy, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(entropy_real, entropy_pred),
+    names_to = "type",
+    values_to = "entropy"
+  ) %>%
+  mutate(
+    label = ifelse(type == "entropy_pred",
+                   paste0("Δ=", round(delta_entropy, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_1, aes(x = n_KR, y = entropy, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+calc_sparsity <- function(intensities) {
+  
+  intensities <- intensities[!is.na(intensities)]
+  
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  sparsity <- sum(intensities == 0) / length(intensities)
+  
+  return(sparsity)
+}
+
+get_sparsity_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    sparsity_real = calc_sparsity(real_int),
+    sparsity_pred = calc_sparsity(pred_int)
+  )
+}
+
+# Inicializar columnas
+df_all$sparsity_real <- NA
+df_all$sparsity_pred <- NA
+
+# Loop igual que entropy
+for (m in unique(df_all$model)) {
+  
+  cat("Processing sparsity for model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    
+    row <- df_all[i, ]
+    
+    sp <- get_sparsity_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$sparsity_real[i] <- sp$sparsity_real
+    df_all$sparsity_pred[i] <- sp$sparsity_pred
+    
+    delta_sparsity <- sp$sparsity_pred - sp$sparsity_real
+    
+    df_all$delta_sparsity[i]     <- delta_sparsity
+    df_all$abs_delta_sparsity[i] <- abs(delta_sparsity)
+  }
+}
+
+df_plot_2 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    sparsity_real  = median(sparsity_real, na.rm = TRUE),
+    sparsity_pred  = median(sparsity_pred, na.rm = TRUE),
+    delta_sparsity = median(abs_delta_sparsity, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+  cols = c(sparsity_real, sparsity_pred),
+  names_to = "type",
+  values_to = "sparsity"
+) %>%
+  mutate(
+    label = ifelse(type == "sparsity_pred",
+                   paste0("Δ=", round(delta_sparsity, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_2, aes(x = n_KR, y = sparsity, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+
+####Correlations Study#### 
+df_metrics=df_all%>% group_by(model, n_KR, charge) %>%
+  summarise(mean_PCC=mean(PCC, na.rm=TRUE), mean_sparsity_pred=mean(sparsity_pred, na.rm=TRUE), mean_sparsity_real=mean(sparsity_real, na.rm=TRUE), 
+            mean_entropy_pred=mean(entropy_pred, na.rm=TRUE), mean_entropy_real=mean(entropy_real,na.rm=TRUE), 
+            .groups="drop")
+
+df_metrics_final=df_metrics %>% left_join(structure_all, by=c("model", "n_KR", "charge"))
+df_metrics_final=df_metrics_final %>% filter(model=="train_80")
+
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$count)
+
+ggplot(df_metrics_final, aes(x = mean_sparsity_real, y = mean_PCC)) +
+  geom_point(size = 3, color = "steelblue") +
+  geom_smooth(method = "lm", se = FALSE, color = "red") +
+  
+  geom_text(aes(label = paste0("K/R=", n_KR, ", z=", charge)),
+            vjust = -0.8, size = 3) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "PCC vs Spectral Sparsity (REAL)",
+    x = "Mean Sparsity (Real)",
+    y = "Mean PCC"
+  )
+
+ggplot(df_metrics_final, 
+       aes(x = mean_sparsity_real, 
+           y = mean_PCC,
+           color = factor(charge),
+           size = count)) +
+
+  geom_point(alpha = 0.9) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+
+  theme_minimal() +
+
+  labs(
+    title = "PCC vs Sparsity (Real)",
+    x = "Mean Sparsity",
+    y = "Mean PCC",
+    color = "Charge",
+    size = "Train count"
+  )
+dev.off()
+
+```
+
+#Analysisi structure of repeated precursor: 
+
+library(readr)
+
+df_prec <- read_csv("C:/Users/Adrian/Downloads/Output_Adrian_script_EXP_1_binded/Output_Adrian_script_EXP_1_binded/Precursor_library/train_80.csv")
+rt_stats <- df_prec %>%
+  group_by(sequence, charge, mods, mod_sites) %>%
+  summarise(
+    n = n(),
+    rt_mean = mean(rt_norm, na.rm = TRUE),
+    rt_sd = sd(rt_norm, na.rm = TRUE),
+    rt_min = min(rt_norm, na.rm = TRUE),
+    rt_max = max(rt_norm, na.rm = TRUE),
+    rt_range = rt_max - rt_min
+  ) %>%
+  ungroup()
+summary(rt_stats$rt_sd)
+
+hist(rt_stats$rt_sd, breaks = 100,
+     main = "RT variability per precursor",
+     xlab = "RT SD")
+
+```{r}
+##EXP_3 with the binded library.tsv The transformation from the binded library to AlphaPeptDeep have been completed. 
+library(dplyr)
+library(ggplot2)
+
+setwd("C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_PDF_R")
+pdf("C:/Users/Adrian/Desktop/ALL_PLOTS_EXP3_binded(13_04_26).pdf", width = 16, height = 12)
+
+base_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_3_binded(13_04_26)/Output_Adrian_script_EXP_3_binded(13_04_26)/Metrics"
+
+models <- c("train_80","pretrained")
+datasets <- c("20", "1A", "1B", "1C", "2A", "2B", "2C")
+
+df_list <- list()
+
+for (m in models) {
+  for (d in datasets) {
+
+    file_path <- file.path(
+      base_path,
+      m,
+      "Predicted",
+      d,
+      "predicted_ccs.csv"
+    )
+
+    if (file.exists(file_path)) {
+
+      df <- read.csv(file_path)
+
+      cat("\n====================\n")
+      cat("Model:", m, "| Dataset:", d, "\n")
+      cat("====================\n")
+
+      #ver estructura
+      str(df$mod_sites)
+
+      #ver primeras filas
+      print(head(df$mod_sites))
+
+      df$model <- m
+      df$dataset <- d
+
+      df_list[[paste(m, d)]] <- df
+
+    }
+  }
+}
+
+df_all <- bind_rows(df_list)
+
+table(df_all$dataset, df_all$model)
+
+library(dplyr)
+
+#función R²
+r2_alphapept <- function(obs, pred) {
+  df <- data.frame(obs = obs, pred = pred)
+  df <- df[complete.cases(df), ]  # quitar NA
+  
+  model <- lm(obs ~ pred)  
+  
+  yhat <- predict(model)
+  ybar <- mean(df$obs)
+  
+  ssreg <- sum((yhat - ybar)^2)
+  sstot <- sum((df$obs - ybar)^2)
+  
+  r2 <- ssreg / sstot
+  
+  return(r2)
+}
+
+#tabla resumen
+summary_table <- df_all %>%
+  group_by(model, dataset) %>%
+  summarise(
+    n = n(),
+
+    PCC = mean(PCC, na.rm = TRUE),
+    COS = mean(COS, na.rm = TRUE),
+    SA  = mean(SA, na.rm = TRUE),
+    SPC = mean(SPC, na.rm = TRUE),
+
+    # R² usando rt_norm
+    R2_RT  = r2_alphapept(rt_norm, rt_pred),
+
+    # CCS normal
+    R2_CCS = r2_alphapept(ccs, ccs_pred),
+
+    .groups = "drop"
+  ) %>%
+  arrange(model, dataset)
+
+# VER TABLA
+print(summary_table)
+
+
+
+# Orden datasets
+df_all$dataset <- factor(df_all$dataset,
+                         levels = c("20","1A","1B","1C","2A","2B","2C"))
+
+models_to_plot <- c("pretrained", "train_80")
+
+# Colores
+model_colors <- c(
+  "pretrained" = "#3C5488FF",
+  "train_80"   = "#E64B35FF",
+  "train_1C"   = "#4DBBD5FF",
+  "train_2C"   = "#00A087FF"
+)
+
+
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+  
+  for (m in models_to_plot) {
+    
+    df_model <- df_all %>% filter(model == m)
+    
+    # N por dataset
+    n_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(n = n(), .groups = "drop")
+    
+    # MEDIANAS 
+    median_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(med = median(.data[[metric]], na.rm = TRUE), .groups = "drop")
+    
+    # Zoom dinámico
+    y_min <- 0.55
+    y_max <- max(df_model[[metric]], na.rm = TRUE)
+    
+    p <- ggplot(df_model, aes(x = dataset, y = .data[[metric]])) +
+      
+      geom_violin(fill = model_colors[m], alpha = 0.7, trim = FALSE) +
+      
+      geom_boxplot(width = 0.12, fill = "white", outlier.shape = NA) +
+      
+      stat_summary(fun = median, geom = "point",
+                   size = 2.5, color = "black") +
+      
+      geom_text(data = median_labels,
+                aes(x = dataset,
+                    y = med + 0.012,
+                    label = round(med, 3)),
+                size = 3,
+                fontface = "bold") +
+      
+      geom_text(data = n_labels,
+                aes(x = dataset,
+                    y = y_max + 0.005,
+                    label = paste0("N=", n)),
+                size = 3) +
+      
+      coord_cartesian(ylim = c(y_min, 1)) +
+      
+      geom_hline(yintercept = 0.9, linetype = "dashed", color = "gray70") +
+      labs(
+        title = paste(metric, "-", m),
+        x = "Dataset",
+        y = metric
+      ) +
+      
+      theme_minimal(base_size = 12) +
+      theme(
+        plot.title = element_text(hjust = 0.5, face = "bold"),
+        panel.grid.minor = element_blank()
+      )
+    
+    print(p)
+  }
+}
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_rt <- ggplot(df_model, aes(x = rt_norm, y = rt_pred, color = dataset)) +
+    
+    geom_point(alpha = 0.3, size = 1) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+   scale_color_manual(values = c(
+  "20" = "#000000",   # negro
+  "1A" = "#E69F00",   # naranja
+  "1B" = "#56B4E9",   # azul claro
+  "1C" = "#009E73",   # verde
+  "2A" = "#F0E442",   # amarillo
+  "2B" = "#0072B2",  # azul oscuro
+  "2C" = "#D55E00"    # rojo
+   )) +
+    
+    labs(
+      title = paste("RT Prediction -", m),
+      x = "Observed RT (rt_norm)",
+      y = "Predicted RT",
+      color = "Dataset"   
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold"),
+      legend.position = "right"
+    )
+  
+  print(p_rt)
+  
+}
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_ccs <- ggplot(df_model, aes(x = ccs, y = ccs_pred, color = dataset)) +
+    
+    geom_point(alpha = 0.6, size = 1) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+     
+   scale_color_manual(values = c(
+  "20" = "#000000",   # negro
+  "1A" = "#E69F00",   # naranja
+  "1B" = "#56B4E9",   # azul claro
+  "1C" = "#009E73",   # verde
+  "2A" = "#F0E442",   # amarillo
+  "2B" = "#0072B2",  # azul oscuro
+  "2C" = "#D55E00"    # rojo
+   )) + 
+    
+    labs(
+      title = paste("CCS Prediction -", m),
+      x = "Observed CCS",
+      y = "Predicted CCS",
+      color = "Dataset"
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold"),
+      legend.position = "right"
+    )
+  
+  print(p_ccs)
+}
+
+
+library(dplyr)
+library(ggplot2)
+library(stringr)
+
+# =========================
+# 1. Filtrar casos malos (opcional)
+# =========================
+bad_cases <- df_all %>%
+  filter(PCC < 0.9)
+
+# =========================
+# 2. Añadir variables (UNA sola vez)
+# =========================
+df_all <- df_all %>%
+  mutate(
+    n_KR = str_count(sequence, "[KR]"),
+    has_KR_start = grepl("^[KR]", sequence),
+    has_KR_end = grepl("[KR]$", sequence)
+  )
+
+# Convertir a factor
+df_all$n_KR <- as.factor(df_all$n_KR)
+df_all$charge <- as.factor(df_all$charge)
+df_all$model <- as.factor(df_all$model)
+df_all$dataset <- as.factor(df_all$dataset)
+
+# =========================
+# 3. PCC vs n_KR (por modelo)
+# =========================
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+
+  # =========================
+  # 3. metric vs n_KR (por modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (per model)"))
+  )
+
+  # =========================
+  # 4. metric vs n_KR (dataset + modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (dataset + model)"))
+  )
+
+  # =========================
+  # 5. Curva de medianas 
+  # =========================
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(n_KR)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "median vs n_KR"))
+  )
+
+  # =========================
+  # 6. metric vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (per model)"))
+  )
+
+  # =========================
+  # 7. metric vs charge + dataset
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (dataset + model)"))
+  )
+
+  # =========================
+  # 8. Interacción charge + n_KR
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "interaction: charge × n_KR"))
+  )
+
+  # =========================
+  # 9. FULL (modelo × dataset) 
+  # =========================
+ 
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge and n_KR (model × dataset)"))
+  )
+
+  # =========================
+  # MODELO LINEAL (CORREGIDO)
+  # =========================
+  formula <- as.formula(paste(metric, "~ charge * n_KR + dataset + model"))
+  model_lm <- lm(formula, data = df_all)
+
+  print(summary(model_lm))
+
+  # =========================
+  # Curva de medianas vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(charge)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(
+        title = paste("Median", metric, "vs charge (per model)"),
+        x = "Charge",
+        y = metric
+      )
+  )
+
+  # =========================
+  # Heatmap distribución
+  # =========================
+  df_subset <- df_all %>%
+    filter(dataset %in% c("2A","2B","2C","1A","1B","1C","20"))
+
+  df_counts <- df_subset %>%
+    group_by(dataset, charge, n_KR, model) %>%
+    summarise(count = n(), .groups = "drop") %>%
+    group_by(dataset) %>%
+    mutate(prop = count / sum(count))
+
+  print(
+    ggplot(df_counts, aes(x = n_KR, y = charge, fill = prop)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = count), size = 3) +
+      facet_grid(model ~ dataset) +
+      scale_fill_gradient(low = "white", high = "blue") +
+      theme_minimal() +
+      labs(
+        title = paste("Peptide distribution -", metric),
+        x = "Number of K/R",
+        y = "Charge",
+        fill = "Proportion"
+      )
+  )
+
+ 
+
+  # =========================
+  # Interacción (líneas)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(n_KR)),
+                       y = .data[[metric]],
+                       color = charge,
+                       group = charge)) +
+      stat_summary(fun = median, geom = "line", linewidth = 1.2) +
+      stat_summary(fun = median, geom = "point", size = 2.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(
+        title = paste("Interaction: Charge × K/R on", metric),
+        x = "Number of K/R",
+        y = paste("Median", metric),
+        color = "Charge"
+      )
+  )
+
+  # =========================
+  # Heatmap FULL (model × dataset)
+  # =========================
+  df_metric_full <- df_all %>%
+    group_by(model, dataset, charge, n_KR) %>%
+    summarise(
+      value = median(.data[[metric]]),
+      .groups = "drop"
+    )
+
+  print(
+    ggplot(df_metric_full, aes(x = n_KR, y = charge, fill = value)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = round(value, 2)), size = 3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(title = paste("Heatmap median PCC"),
+        fill = metric)
+  )
+
+}
+
+
+
+#########STRUCTURE ANALYSIS##############
+structure_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_3_binded(13_04_26)/Output_Adrian_script_EXP_3_binded(13_04_26)/Structure_training_dataset"
+
+train_names <- c("train_80")
+
+structure_list <- list()
+
+for (name in train_names) {
+  
+  file_path <- file.path(structure_path, paste0(name, ".csv"))
+  
+  if (file.exists(file_path)) {
+    
+    df <- read.csv(file_path)
+    
+    df$model <- name
+    
+    structure_list[[name]] <- df
+  }
+}
+
+structure_all <- bind_rows(structure_list)
+
+structure_all <- structure_all %>%
+  rename(
+    n_KR = KR_count
+  )
+
+structure_all$n_KR <- as.factor(structure_all$n_KR)
+structure_all$charge <- as.factor(structure_all$charge)
+
+ggplot(structure_all, aes(x = n_KR, y = charge, fill = count)) +
+  
+  geom_tile(color = "white") +
+  
+  geom_text(aes(label = count), size = 3) +
+  
+  facet_wrap(~model) +
+  
+  scale_fill_gradient(low = "white", high = "red") +
+  
+  theme_minimal(base_size = 12) +
+  
+  labs(
+    title = "Training structure (K/R vs Charge)",
+    x = "Number of K/R",
+    y = "Charge",
+    fill = "Count"
+  )
+
+
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+
+
+# -----------------------------
+# 1. Selección de secuencias GOOD / BAD
+# -----------------------------
+
+df_ref <- df_all %>% 
+  filter(model == "train_80", dataset == "20")
+
+# GOOD (K/R = 0, mejor PCC medio, con ≥2 cargas)
+good_seq <- df_ref %>%
+  filter(n_KR == 0) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(desc(mean_PCC)) %>%
+  slice(1) %>%
+  pull(sequence)
+
+# BAD (K/R = 2, peor PCC medio, con ≥2 cargas)
+bad_seq <- df_ref %>%
+  filter(n_KR == 2) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(mean_PCC) %>%
+  slice(1) %>%
+  pull(sequence)
+
+print(good_seq)
+print(bad_seq)
+
+# -----------------------------
+# 2. Expandir a modelos y cargas
+# -----------------------------
+
+models <- c("train_80")
+
+good_all <- df_all %>%
+  filter(sequence == good_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+bad_all <- df_all %>%
+  filter(sequence == bad_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+# DEBUG
+print(good_all %>% count(model, charge))
+print(bad_all  %>% count(model, charge))
+
+# -----------------------------
+# 3. Función mirror plot
+# -----------------------------
+
+mirror_plot <- function(real_int, pred_int, title="") {
+  
+  keep <- real_int > 0 | pred_int > 0
+  
+  df <- data.frame(
+    ion = 1:sum(keep),
+    real = real_int[keep],
+    pred = pred_int[keep]
+  )
+  
+  ggplot(df) +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = real),
+                 color = "blue") +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = -pred),
+                 color = "red", alpha = 0.6) +
+    geom_hline(yintercept = 0) +
+    labs(title = title,
+         x = "Fragments",
+         y = "Intensity") +
+    theme_minimal()
+}
+
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+load_predicted_ms2 <- function(model, dataset="20") {
+  read.csv(file.path(base_path, model, "Predicted", dataset, "predicted_ms2.csv"))
+}
+
+load_full_intensity_ms2 <- function() {
+  read.csv(file.path(base_path, "..", "Fragment_intensity", "fragment_intensities.csv"))
+}
+
+fragment_intensity_full <- load_full_intensity_ms2()
+
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+fragment_intensity_full <- load_full_intensity_ms2()
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+
+# -----------------------------
+# 5. LOOP
+# -----------------------------
+
+for (m in models) {
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  # -------- GOOD --------
+  rows <- good_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_good[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+  
+  # -------- BAD --------
+  rows <- bad_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_bad[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+}
+
+# -----------------------------
+# 6. PLOTS FINALES
+# -----------------------------
+
+final_plot <- 
+  wrap_plots(plots_good, nrow = 1) /
+  wrap_plots(plots_bad,  nrow = 1)
+
+print(final_plot)
+
+####Enntropy#
+
+calc_entropy <- function(intensities) {
+  
+  # quitar ceros y NA
+  intensities <- intensities[!is.na(intensities)]
+  intensities <- intensities[intensities > 0]
+  
+  # evitar vector vacío
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  # normalizar a probabilidades
+  p <- intensities / sum(intensities)
+  
+  # calcular entropía
+  entropy <- -sum(p * log(p))
+  
+  
+  return(entropy)
+}
+
+entropy_results <- data.frame()
+
+
+get_entropy_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    entropy_real = calc_entropy(real_int),
+    entropy_pred = calc_entropy(pred_int)
+  )
+}
+
+df_all$entropy_real <- NA
+df_all$entropy_pred <- NA
+
+df_all$delta_entropy <- NA
+df_all$abs_delta_entropy <- NA
+
+for (m in unique(df_all$model)) {
+  
+  cat("Processing model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    row <- df_all[i, ]
+    
+    ent <- get_entropy_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$entropy_real[i] <- ent$entropy_real
+    df_all$entropy_pred[i] <- ent$entropy_pred
+    
+  
+    delta_entropy <- ent$entropy_pred - ent$entropy_real
+    
+    df_all$delta_entropy[i]     <- delta_entropy
+    df_all$abs_delta_entropy[i] <- abs(delta_entropy)
+  }
+}
+
+df_plot_1 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    entropy_real  = median(entropy_real, na.rm = TRUE),
+    entropy_pred  = median(entropy_pred, na.rm = TRUE),
+    delta_entropy = median(abs_delta_entropy, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(entropy_real, entropy_pred),
+    names_to = "type",
+    values_to = "entropy"
+  ) %>%
+  mutate(
+    label = ifelse(type == "entropy_pred",
+                   paste0("Δ=", round(delta_entropy, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_1, aes(x = n_KR, y = entropy, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+calc_sparsity <- function(intensities) {
+  
+  intensities <- intensities[!is.na(intensities)]
+  
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  sparsity <- sum(intensities == 0) / length(intensities)
+  
+  return(sparsity)
+}
+
+get_sparsity_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    sparsity_real = calc_sparsity(real_int),
+    sparsity_pred = calc_sparsity(pred_int)
+  )
+}
+
+# Inicializar columnas
+df_all$sparsity_real <- NA
+df_all$sparsity_pred <- NA
+
+# Loop igual que entropy
+for (m in unique(df_all$model)) {
+  
+  cat("Processing sparsity for model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    
+    row <- df_all[i, ]
+    
+    sp <- get_sparsity_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$sparsity_real[i] <- sp$sparsity_real
+    df_all$sparsity_pred[i] <- sp$sparsity_pred
+    
+    delta_sparsity <- sp$sparsity_pred - sp$sparsity_real
+    
+    df_all$delta_sparsity[i]     <- delta_sparsity
+    df_all$abs_delta_sparsity[i] <- abs(delta_sparsity)
+  }
+}
+
+df_plot_2 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    sparsity_real  = median(sparsity_real, na.rm = TRUE),
+    sparsity_pred  = median(sparsity_pred, na.rm = TRUE),
+    delta_sparsity = median(abs_delta_sparsity, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+  cols = c(sparsity_real, sparsity_pred),
+  names_to = "type",
+  values_to = "sparsity"
+) %>%
+  mutate(
+    label = ifelse(type == "sparsity_pred",
+                   paste0("Δ=", round(delta_sparsity, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_2, aes(x = n_KR, y = sparsity, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+
+####Correlations Study#### 
+df_metrics=df_all%>% group_by(model, n_KR, charge) %>%
+  summarise(mean_PCC=mean(PCC, na.rm=TRUE), mean_sparsity_pred=mean(sparsity_pred, na.rm=TRUE), mean_sparsity_real=mean(sparsity_real, na.rm=TRUE), 
+            mean_entropy_pred=mean(entropy_pred, na.rm=TRUE), mean_entropy_real=mean(entropy_real,na.rm=TRUE), 
+            .groups="drop")
+
+df_metrics_final=df_metrics %>% left_join(structure_all, by=c("model", "n_KR", "charge"))
+df_metrics_final=df_metrics_final %>% filter(model=="train_80")
+
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$count)
+
+ggplot(df_metrics_final, aes(x = mean_sparsity_real, y = mean_PCC)) +
+  geom_point(size = 3, color = "steelblue") +
+  geom_smooth(method = "lm", se = FALSE, color = "red") +
+  
+  geom_text(aes(label = paste0("K/R=", n_KR, ", z=", charge)),
+            vjust = -0.8, size = 3) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "PCC vs Spectral Sparsity (REAL)",
+    x = "Mean Sparsity (Real)",
+    y = "Mean PCC"
+  )
+
+ggplot(df_metrics_final, 
+       aes(x = mean_sparsity_real, 
+           y = mean_PCC,
+           color = factor(charge),
+           size = count)) +
+
+  geom_point(alpha = 0.9) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+
+  theme_minimal() +
+
+  labs(
+    title = "PCC vs Sparsity (Real)",
+    x = "Mean Sparsity",
+    y = "Mean PCC",
+    color = "Charge",
+    size = "Train count"
+  )
+dev.off()
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+```{r}
+##EXP_1 with the library.tsv  
+library(dplyr)
+library(ggplot2)
+
+setwd("C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_PDF_R")
+#pdf("C:/Users/Adrian/Desktop/ALL_PLOTS_EXP1_(12_04_26_2_04).pdf", width = 16, height = 12)
+
+base_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_1_library.tsv(12_04_26_2_04)/Metrics"
+
+models <- c("train_1C","train_2C", "train_80","pretrained")
+datasets <- c("20", "1A", "1B", "1C", "2A", "2B", "2C")
+
+df_list <- list()
+
+for (m in models) {
+  for (d in datasets) {
+
+    file_path <- file.path(
+      base_path,
+      m,
+      "Predicted",
+      d,
+      "predicted_ccs.csv"
+    )
+
+    if (file.exists(file_path)) {
+
+      df <- read.csv(file_path)
+
+      cat("\n====================\n")
+      cat("Model:", m, "| Dataset:", d, "\n")
+      cat("====================\n")
+
+      #ver estructura
+      str(df$mod_sites)
+
+      #ver primeras filas
+      print(head(df$mod_sites))
+
+      df$model <- m
+      df$dataset <- d
+
+      df_list[[paste(m, d)]] <- df
+
+    }
+  }
+}
+
+df_all <- bind_rows(df_list)
+
+table(df_all$dataset, df_all$model)
+
+library(dplyr)
+
+#función R²
+r2_alphapept <- function(obs, pred) {
+  df <- data.frame(obs = obs, pred = pred)
+  df <- df[complete.cases(df), ]  # quitar NA
+  
+  model <- lm(obs ~ pred)  
+  
+  yhat <- predict(model)
+  ybar <- mean(df$obs)
+  
+  ssreg <- sum((yhat - ybar)^2)
+  sstot <- sum((df$obs - ybar)^2)
+  
+  r2 <- ssreg / sstot
+  
+  return(r2)
+}
+
+#tabla resumen
+summary_table <- df_all %>%
+  group_by(model, dataset) %>%
+  summarise(
+    n = n(),
+
+    PCC = mean(PCC, na.rm = TRUE),
+    COS = mean(COS, na.rm = TRUE),
+    SA  = mean(SA, na.rm = TRUE),
+    SPC = mean(SPC, na.rm = TRUE),
+
+    # R² usando rt_norm
+    R2_RT  = r2_alphapept(rt_norm, rt_pred),
+
+    # CCS normal
+    R2_CCS = r2_alphapept(ccs, ccs_pred),
+
+    .groups = "drop"
+  ) %>%
+  arrange(model, dataset)
+
+# VER TABLA
+print(summary_table)
+
+
+
+# Orden datasets
+df_all$dataset <- factor(df_all$dataset,
+                         levels = c("20","1A","1B","1C","2A","2B","2C"))
+
+models_to_plot <- c("train_1C","train_2C", "train_80","pretrained")
+
+# Colores
+model_colors <- c(
+  "pretrained" = "#3C5488FF",
+  "train_80"   = "#E64B35FF",
+  "train_1C"   = "#4DBBD5FF",
+  "train_2C"   = "#00A087FF"
+)
+
+
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+  
+  for (m in models_to_plot) {
+    
+    df_model <- df_all %>% filter(model == m)
+    
+    # N por dataset
+    n_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(n = n(), .groups = "drop")
+    
+    # MEDIANAS 
+    median_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(med = median(.data[[metric]], na.rm = TRUE), .groups = "drop")
+    
+    # Zoom dinámico
+    y_min <- 0.55
+    y_max <- max(df_model[[metric]], na.rm = TRUE)
+    
+    p <- ggplot(df_model, aes(x = dataset, y = .data[[metric]])) +
+      
+      geom_violin(fill = model_colors[m], alpha = 0.7, trim = FALSE) +
+      
+      geom_boxplot(width = 0.12, fill = "white", outlier.shape = NA) +
+      
+      stat_summary(fun = median, geom = "point",
+                   size = 2.5, color = "black") +
+      
+      geom_text(data = median_labels,
+                aes(x = dataset,
+                    y = med + 0.012,
+                    label = round(med, 3)),
+                size = 3,
+                fontface = "bold") +
+      
+      geom_text(data = n_labels,
+                aes(x = dataset,
+                    y = y_max + 0.005,
+                    label = paste0("N=", n)),
+                size = 3) +
+      
+      coord_cartesian(ylim = c(y_min, 1)) +
+      
+      geom_hline(yintercept = 0.9, linetype = "dashed", color = "gray70") +
+      labs(
+        title = paste(metric, "-", m),
+        x = "Dataset",
+        y = metric
+      ) +
+      
+      theme_minimal(base_size = 12) +
+      theme(
+        plot.title = element_text(hjust = 0.5, face = "bold"),
+        panel.grid.minor = element_blank()
+      )
+    
+    print(p)
+  }
+}
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_rt <- ggplot(df_model, aes(x = rt_norm, y = rt_pred, color = dataset)) +
+    
+    geom_point(alpha = 0.3, size = 1) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+   scale_color_manual(values = c(
+  "20" = "#000000",   # negro
+  "1A" = "#E69F00",   # naranja
+  "1B" = "#56B4E9",   # azul claro
+  "1C" = "#009E73",   # verde
+  "2A" = "#F0E442",   # amarillo
+  "2B" = "#0072B2",  # azul oscuro
+  "2C" = "#D55E00"    # rojo
+   )) +
+    
+    labs(
+      title = paste("RT Prediction -", m),
+      x = "Observed RT (rt_norm)",
+      y = "Predicted RT",
+      color = "Dataset"   
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold"),
+      legend.position = "right"
+    )
+  
+  print(p_rt)
+  
+}
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_ccs <- ggplot(df_model, aes(x = ccs, y = ccs_pred, color = dataset)) +
+    
+    geom_point(alpha = 0.6, size = 1) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+     
+   scale_color_manual(values = c(
+  "20" = "#000000",   # negro
+  "1A" = "#E69F00",   # naranja
+  "1B" = "#56B4E9",   # azul claro
+  "1C" = "#009E73",   # verde
+  "2A" = "#F0E442",   # amarillo
+  "2B" = "#0072B2",  # azul oscuro
+  "2C" = "#D55E00"    # rojo
+   )) + 
+    
+    labs(
+      title = paste("CCS Prediction -", m),
+      x = "Observed CCS",
+      y = "Predicted CCS",
+      color = "Dataset"
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold"),
+      legend.position = "right"
+    )
+  
+  print(p_ccs)
+}
+
+
+library(dplyr)
+library(ggplot2)
+library(stringr)
+
+# =========================
+# 1. Filtrar casos malos (opcional)
+# =========================
+bad_cases <- df_all %>%
+  filter(PCC < 0.9)
+
+# =========================
+# 2. Añadir variables (UNA sola vez)
+# =========================
+df_all <- df_all %>%
+  mutate(
+    n_KR = str_count(sequence, "[KR]"),
+    has_KR_start = grepl("^[KR]", sequence),
+    has_KR_end = grepl("[KR]$", sequence)
+  )
+
+# Convertir a factor
+df_all$n_KR <- as.factor(df_all$n_KR)
+df_all$charge <- as.factor(df_all$charge)
+df_all$model <- as.factor(df_all$model)
+df_all$dataset <- as.factor(df_all$dataset)
+
+# =========================
+# 3. PCC vs n_KR (por modelo)
+# =========================
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+
+  # =========================
+  # 3. metric vs n_KR (por modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (per model)"))
+  )
+
+  # =========================
+  # 4. metric vs n_KR (dataset + modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (dataset + model)"))
+  )
+
+  # =========================
+  # 5. Curva de medianas 
+  # =========================
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(n_KR)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "median vs n_KR"))
+  )
+
+  # =========================
+  # 6. metric vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (per model)"))
+  )
+
+  # =========================
+  # 7. metric vs charge + dataset
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (dataset + model)"))
+  )
+
+  # =========================
+  # 8. Interacción charge + n_KR
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "interaction: charge × n_KR"))
+  )
+
+  # =========================
+  # 9. FULL (modelo × dataset) 
+  # =========================
+ 
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge and n_KR (model × dataset)"))
+  )
+
+  # =========================
+  # MODELO LINEAL (CORREGIDO)
+  # =========================
+  formula <- as.formula(paste(metric, "~ charge * n_KR + dataset + model"))
+  model_lm <- lm(formula, data = df_all)
+
+  print(summary(model_lm))
+
+  # =========================
+  # Curva de medianas vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(charge)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(
+        title = paste("Median", metric, "vs charge (per model)"),
+        x = "Charge",
+        y = metric
+      )
+  )
+
+  # =========================
+  # Heatmap distribución
+  # =========================
+  df_subset <- df_all %>%
+    filter(dataset %in% c("2A","2B","2C","1A","1B","1C","20"))
+
+  df_counts <- df_subset %>%
+    group_by(dataset, charge, n_KR, model) %>%
+    summarise(count = n(), .groups = "drop") %>%
+    group_by(dataset) %>%
+    mutate(prop = count / sum(count))
+
+  print(
+    ggplot(df_counts, aes(x = n_KR, y = charge, fill = prop)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = count), size = 3) +
+      facet_grid(model ~ dataset) +
+      scale_fill_gradient(low = "white", high = "blue") +
+      theme_minimal() +
+      labs(
+        title = paste("Peptide distribution -", metric),
+        x = "Number of K/R",
+        y = "Charge",
+        fill = "Proportion"
+      )
+  )
+
+ 
+
+  # =========================
+  # Interacción (líneas)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(n_KR)),
+                       y = .data[[metric]],
+                       color = charge,
+                       group = charge)) +
+      stat_summary(fun = median, geom = "line", linewidth = 1.2) +
+      stat_summary(fun = median, geom = "point", size = 2.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(
+        title = paste("Interaction: Charge × K/R on", metric),
+        x = "Number of K/R",
+        y = paste("Median", metric),
+        color = "Charge"
+      )
+  )
+
+  # =========================
+  # Heatmap FULL (model × dataset)
+  # =========================
+  df_metric_full <- df_all %>%
+    group_by(model, dataset, charge, n_KR) %>%
+    summarise(
+      value = median(.data[[metric]]),
+      .groups = "drop"
+    )
+
+  print(
+    ggplot(df_metric_full, aes(x = n_KR, y = charge, fill = value)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = round(value, 2)), size = 3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(title = paste("Heatmap median PCC"),
+        fill = metric)
+  )
+
+}
+
+
+
+#########STRUCTURE ANALYSIS##############
+structure_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_1_library.tsv(12_04_26_2_04)/Structure_training_dataset"
+
+train_names <- c("train_1C","train_2C", "train_80","pretrained")
+
+structure_list <- list()
+
+for (name in train_names) {
+  
+  file_path <- file.path(structure_path, paste0(name, ".csv"))
+  
+  if (file.exists(file_path)) {
+    
+    df <- read.csv(file_path)
+    
+    df$model <- name
+    
+    structure_list[[name]] <- df
+  }
+}
+
+structure_all <- bind_rows(structure_list)
+
+structure_all <- structure_all %>%
+  rename(
+    n_KR = KR_count
+  )
+
+structure_all$n_KR <- as.factor(structure_all$n_KR)
+structure_all$charge <- as.factor(structure_all$charge)
+
+ggplot(structure_all, aes(x = n_KR, y = charge, fill = count)) +
+  
+  geom_tile(color = "white") +
+  
+  geom_text(aes(label = count), size = 3) +
+  
+  facet_wrap(~model) +
+  
+  scale_fill_gradient(low = "white", high = "red") +
+  
+  theme_minimal(base_size = 12) +
+  
+  labs(
+    title = "Training structure (K/R vs Charge)",
+    x = "Number of K/R",
+    y = "Charge",
+    fill = "Count"
+  )
+
+
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+
+
+# -----------------------------
+# 1. Selección de secuencias GOOD / BAD
+# -----------------------------
+
+df_ref <- df_all %>% 
+  filter(model == "train_80", dataset == "20")
+
+# GOOD (K/R = 0, mejor PCC medio, con ≥2 cargas)
+good_seq <- df_ref %>%
+  filter(n_KR == 0) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(desc(mean_PCC)) %>%
+  slice(1) %>%
+  pull(sequence)
+
+# BAD (K/R = 2, peor PCC medio, con ≥2 cargas)
+bad_seq <- df_ref %>%
+  filter(n_KR == 2) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(mean_PCC) %>%
+  slice(1) %>%
+  pull(sequence)
+
+print(good_seq)
+print(bad_seq)
+
+# -----------------------------
+# 2. Expandir a modelos y cargas
+# -----------------------------
+
+models <- c("train_1C","train_2C", "train_80","pretrained")
+
+good_all <- df_all %>%
+  filter(sequence == good_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+bad_all <- df_all %>%
+  filter(sequence == bad_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+# DEBUG
+print(good_all %>% count(model, charge))
+print(bad_all  %>% count(model, charge))
+
+# -----------------------------
+# 3. Función mirror plot
+# -----------------------------
+
+mirror_plot <- function(real_int, pred_int, title="") {
+  
+  keep <- real_int > 0 | pred_int > 0
+  
+  df <- data.frame(
+    ion = 1:sum(keep),
+    real = real_int[keep],
+    pred = pred_int[keep]
+  )
+  
+  ggplot(df) +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = real),
+                 color = "blue") +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = -pred),
+                 color = "red", alpha = 0.6) +
+    geom_hline(yintercept = 0) +
+    labs(title = title,
+         x = "Fragments",
+         y = "Intensity") +
+    theme_minimal()
+}
+
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+load_predicted_ms2 <- function(model, dataset="20") {
+  read.csv(file.path(base_path, model, "Predicted", dataset, "predicted_ms2.csv"))
+}
+
+load_full_intensity_ms2 <- function() {
+  read.csv(file.path(base_path, "..", "Fragment_intensity", "fragment_intensities.csv"))
+}
+
+fragment_intensity_full <- load_full_intensity_ms2()
+
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+fragment_intensity_full <- load_full_intensity_ms2()
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+
+# -----------------------------
+# 5. LOOP
+# -----------------------------
+
+for (m in models) {
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  # -------- GOOD --------
+  rows <- good_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_good[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+  
+  # -------- BAD --------
+  rows <- bad_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_bad[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+}
+
+# -----------------------------
+# 6. PLOTS FINALES
+# -----------------------------
+
+final_plot <- 
+  wrap_plots(plots_good, nrow = 1) /
+  wrap_plots(plots_bad,  nrow = 1)
+
+print(final_plot)
+
+####Enntropy#
+
+calc_entropy <- function(intensities) {
+  
+  # quitar ceros y NA
+  intensities <- intensities[!is.na(intensities)]
+  intensities <- intensities[intensities > 0]
+  
+  # evitar vector vacío
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  # normalizar a probabilidades
+  p <- intensities / sum(intensities)
+  
+  # calcular entropía
+  entropy <- -sum(p * log(p))
+  
+  
+  return(entropy)
+}
+
+entropy_results <- data.frame()
+
+
+get_entropy_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    entropy_real = calc_entropy(real_int),
+    entropy_pred = calc_entropy(pred_int)
+  )
+}
+
+df_all$entropy_real <- NA
+df_all$entropy_pred <- NA
+
+df_all$delta_entropy <- NA
+df_all$abs_delta_entropy <- NA
+
+for (m in unique(df_all$model)) {
+  
+  cat("Processing model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    row <- df_all[i, ]
+    
+    ent <- get_entropy_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$entropy_real[i] <- ent$entropy_real
+    df_all$entropy_pred[i] <- ent$entropy_pred
+    
+  
+    delta_entropy <- ent$entropy_pred - ent$entropy_real
+    
+    df_all$delta_entropy[i]     <- delta_entropy
+    df_all$abs_delta_entropy[i] <- abs(delta_entropy)
+  }
+}
+
+df_plot_1 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    entropy_real  = median(entropy_real, na.rm = TRUE),
+    entropy_pred  = median(entropy_pred, na.rm = TRUE),
+    delta_entropy = median(abs_delta_entropy, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(entropy_real, entropy_pred),
+    names_to = "type",
+    values_to = "entropy"
+  ) %>%
+  mutate(
+    label = ifelse(type == "entropy_pred",
+                   paste0("Δ=", round(delta_entropy, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_1, aes(x = n_KR, y = entropy, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+calc_sparsity <- function(intensities) {
+  
+  intensities <- intensities[!is.na(intensities)]
+  
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  sparsity <- sum(intensities == 0) / length(intensities)
+  
+  return(sparsity)
+}
+
+get_sparsity_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    sparsity_real = calc_sparsity(real_int),
+    sparsity_pred = calc_sparsity(pred_int)
+  )
+}
+
+# Inicializar columnas
+df_all$sparsity_real <- NA
+df_all$sparsity_pred <- NA
+
+# Loop igual que entropy
+for (m in unique(df_all$model)) {
+  
+  cat("Processing sparsity for model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    
+    row <- df_all[i, ]
+    
+    sp <- get_sparsity_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$sparsity_real[i] <- sp$sparsity_real
+    df_all$sparsity_pred[i] <- sp$sparsity_pred
+    
+    delta_sparsity <- sp$sparsity_pred - sp$sparsity_real
+    
+    df_all$delta_sparsity[i]     <- delta_sparsity
+    df_all$abs_delta_sparsity[i] <- abs(delta_sparsity)
+  }
+}
+
+df_plot_2 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    sparsity_real  = median(sparsity_real, na.rm = TRUE),
+    sparsity_pred  = median(sparsity_pred, na.rm = TRUE),
+    delta_sparsity = median(abs_delta_sparsity, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+  cols = c(sparsity_real, sparsity_pred),
+  names_to = "type",
+  values_to = "sparsity"
+) %>%
+  mutate(
+    label = ifelse(type == "sparsity_pred",
+                   paste0("Δ=", round(delta_sparsity, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_2, aes(x = n_KR, y = sparsity, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+
+####Correlations Study#### 
+df_metrics=df_all%>% group_by(model, n_KR, charge) %>%
+  summarise(mean_PCC=mean(PCC, na.rm=TRUE), mean_sparsity_pred=mean(sparsity_pred, na.rm=TRUE), mean_sparsity_real=mean(sparsity_real, na.rm=TRUE), 
+            mean_entropy_pred=mean(entropy_pred, na.rm=TRUE), mean_entropy_real=mean(entropy_real,na.rm=TRUE), 
+            .groups="drop")
+
+df_metrics_final=df_metrics %>% left_join(structure_all, by=c("model", "n_KR", "charge"))
+df_metrics_final=df_metrics_final %>% filter(model=="train_80")
+
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$count)
+
+ggplot(df_metrics_final, aes(x = mean_sparsity_real, y = mean_PCC)) +
+  geom_point(size = 3, color = "steelblue") +
+  geom_smooth(method = "lm", se = FALSE, color = "red") +
+  
+  geom_text(aes(label = paste0("K/R=", n_KR, ", z=", charge)),
+            vjust = -0.8, size = 3) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "PCC vs Spectral Sparsity (REAL)",
+    x = "Mean Sparsity (Real)",
+    y = "Mean PCC"
+  )
+
+ggplot(df_metrics_final, 
+       aes(x = mean_sparsity_real, 
+           y = mean_PCC,
+           color = factor(charge),
+           size = count)) +
+
+  geom_point(alpha = 0.9) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+
+  theme_minimal() +
+
+  labs(
+    title = "PCC vs Sparsity (Real)",
+    x = "Mean Sparsity",
+    y = "Mean PCC",
+    color = "Charge",
+    size = "Train count"
+  )
+dev.off()
+```
+
+```{r}
+##EXP_2 with the library.tsv  
+library(dplyr)
+library(ggplot2)
+
+setwd("C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_PDF_R")
+#pdf("C:/Users/Adrian/Desktop/ALL_PLOTS_EXP2_(12_04_26_2_09).pdf", width = 16, height = 12)
+
+base_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_2_library.tsv_(12_04_26_2_09)/Metrics"
+
+models <- c("train_1C","train_2C", "train_80","pretrained")
+datasets <- c("20", "1A", "1B", "1C", "2A", "2B", "2C")
+
+df_list <- list()
+
+for (m in models) {
+  for (d in datasets) {
+
+    file_path <- file.path(
+      base_path,
+      m,
+      "Predicted",
+      d,
+      "predicted_ccs.csv"
+    )
+
+    if (file.exists(file_path)) {
+
+      df <- read.csv(file_path)
+
+      cat("\n====================\n")
+      cat("Model:", m, "| Dataset:", d, "\n")
+      cat("====================\n")
+
+      #ver estructura
+      str(df$mod_sites)
+
+      #ver primeras filas
+      print(head(df$mod_sites))
+
+      df$model <- m
+      df$dataset <- d
+
+      df_list[[paste(m, d)]] <- df
+
+    }
+  }
+}
+
+df_all <- bind_rows(df_list)
+
+table(df_all$dataset, df_all$model)
+
+library(dplyr)
+
+#función R²
+r2_alphapept <- function(obs, pred) {
+  df <- data.frame(obs = obs, pred = pred)
+  df <- df[complete.cases(df), ]  # quitar NA
+  
+  model <- lm(obs ~ pred)  
+  
+  yhat <- predict(model)
+  ybar <- mean(df$obs)
+  
+  ssreg <- sum((yhat - ybar)^2)
+  sstot <- sum((df$obs - ybar)^2)
+  
+  r2 <- ssreg / sstot
+  
+  return(r2)
+}
+
+#tabla resumen
+summary_table <- df_all %>%
+  group_by(model, dataset) %>%
+  summarise(
+    n = n(),
+
+    PCC = mean(PCC, na.rm = TRUE),
+    COS = mean(COS, na.rm = TRUE),
+    SA  = mean(SA, na.rm = TRUE),
+    SPC = mean(SPC, na.rm = TRUE),
+
+    # R² usando rt_norm
+    R2_RT  = r2_alphapept(rt_norm, rt_pred),
+
+    # CCS normal
+    R2_CCS = r2_alphapept(ccs, ccs_pred),
+
+    .groups = "drop"
+  ) %>%
+  arrange(model, dataset)
+
+# VER TABLA
+print(summary_table)
+
+
+
+# Orden datasets
+df_all$dataset <- factor(df_all$dataset,
+                         levels = c("20","1A","1B","1C","2A","2B","2C"))
+
+models_to_plot <- c("train_1C","train_2C", "train_80","pretrained")
+
+# Colores
+model_colors <- c(
+  "pretrained" = "#3C5488FF",
+  "train_80"   = "#E64B35FF",
+  "train_1C"   = "#4DBBD5FF",
+  "train_2C"   = "#00A087FF"
+)
+
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+  
+  for (m in models_to_plot) {
+    
+    df_model <- df_all %>% filter(model == m)
+    
+    # N por dataset
+    n_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(n = n(), .groups = "drop")
+    
+    # Medianas
+    median_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(med = median(.data[[metric]], na.rm = TRUE), .groups = "drop")
+    
+    # Zoom dinámico
+    y_min <- 0.55
+    y_max <- max(df_model[[metric]], na.rm = TRUE)
+    
+    p <- ggplot(df_model, aes(x = dataset, y = .data[[metric]])) +
+      
+      geom_violin(fill = model_colors[m], alpha = 0.7, trim = FALSE) +
+      geom_boxplot(width = 0.12, fill = "white", outlier.shape = NA) +
+      stat_summary(fun = median, geom = "point",
+                   size = 2.5, color = "black") +
+      
+      geom_text(data = median_labels,
+                aes(x = dataset,
+                    y = med + 0.012,
+                    label = round(med, 3)),
+                size = 3,
+                fontface = "bold") +
+      
+      geom_text(data = n_labels,
+                aes(x = dataset,
+                    y = y_max + 0.005,
+                    label = paste0("N=", n)),
+                size = 3) +
+      
+      coord_cartesian(ylim = c(y_min, 1)) +
+      geom_hline(yintercept = 0.9, linetype = "dashed", color = "gray70") +
+      
+      labs(
+        title = paste(metric, "-", m),
+        x = "Dataset",
+        y = metric
+      ) +
+      
+      theme_minimal(base_size = 12) +
+      theme(
+        plot.title = element_text(hjust = 0.5, face = "bold"),
+        panel.grid.minor = element_blank()
+      )
+    
+    print(p)
+    
+    # ⭐ EXPORTACIÓN DIRECTA A D:/
+    ggsave(
+      filename = paste0("D:/plot_", metric, "_", m, ".png"),
+      plot = p,
+      width = 8,
+      height = 5,
+      dpi = 300
+    )
+    
+    message("✔ Guardado en: D:/plot_", metric, "_", m, ".png")
+  }
+}
+
+
+library(ggpmisc)  # para ecuación y R2
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_rt <- ggplot(df_model, aes(x = rt_norm, y = rt_pred)) +
+    
+    geom_point(alpha = 0.3, size = 1, color = "grey40") +
+    
+    geom_smooth(method = "lm", se = FALSE, color = "red", size = 0.8) +
+    
+    stat_poly_eq(
+      aes(label = paste(..eq.label.., ..rr.label.., sep = "~~~")),
+      formula = y ~ x,
+      parse = TRUE,
+      size = 4,
+      color = "black"
+    ) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+    labs(
+      title = paste("RT Prediction -", m),
+      x = "Observed RT (rt_norm)",
+      y = "Predicted RT"
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold")
+    )
+  
+  print(p_rt)
+  
+  # Exportación directa a D:/
+  ggsave(
+    filename = paste0("D:/scatter_RT_", m, ".png"),
+    plot = p_rt,
+    width = 8,
+    height = 5,
+    dpi = 300
+  )
+}
+
+
+library(ggpmisc)
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_ccs <- ggplot(df_model, aes(x = ccs, y = ccs_pred)) +
+    
+    geom_point(alpha = 0.3, size = 1, color = "grey40") +
+    
+    geom_smooth(method = "lm", se = FALSE, color = "red", size = 0.8) +
+    
+    stat_poly_eq(
+      aes(label = paste(..eq.label.., ..rr.label.., sep = "~~~")),
+      formula = y ~ x,
+      parse = TRUE,
+      size = 4,
+      color = "black"
+    ) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+    labs(
+      title = paste("CCS Prediction -", m),
+      x = "Observed CCS",
+      y = "Predicted CCS"
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold")
+    )
+  
+  print(p_ccs)
+  
+  # Exportación directa a D:/
+  ggsave(
+    filename = paste0("D:/scatter_CCS_", m, ".png"),
+    plot = p_ccs,
+    width = 8,
+    height = 5,
+    dpi = 300
+  )
+}
+
+
+library(dplyr)
+library(ggplot2)
+library(stringr)
+
+# =========================
+# 1. Filtrar casos malos (opcional)
+# =========================
+bad_cases <- df_all %>%
+  filter(PCC < 0.9)
+
+# =========================
+# 2. Añadir variables (UNA sola vez)
+# =========================
+df_all <- df_all %>%
+  mutate(
+    n_KR = str_count(sequence, "[KR]"),
+    has_KR_start = grepl("^[KR]", sequence),
+    has_KR_end = grepl("[KR]$", sequence)
+  )
+
+# Convertir a factor
+df_all$n_KR <- as.factor(df_all$n_KR)
+df_all$charge <- as.factor(df_all$charge)
+df_all$model <- as.factor(df_all$model)
+df_all$dataset <- as.factor(df_all$dataset)
+
+# =========================
+# 3. PCC vs n_KR (por modelo)
+# =========================
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+
+  # =========================
+  # 3. metric vs n_KR (por modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (per model)"))
+  )
+
+  # =========================
+  # 4. metric vs n_KR (dataset + modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (dataset + model)"))
+  )
+
+  # =========================
+  # 5. Curva de medianas 
+  # =========================
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(n_KR)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "median vs n_KR"))
+  )
+
+  # =========================
+  # 6. metric vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (per model)"))
+  )
+
+  # =========================
+  # 7. metric vs charge + dataset
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (dataset + model)"))
+  )
+
+  # =========================
+  # 8. Interacción charge + n_KR
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "interaction: charge × n_KR"))
+  )
+
+  # =========================
+  # 9. FULL (modelo × dataset) 
+  # =========================
+ 
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge and n_KR (model × dataset)"))
+  )
+
+  # =========================
+  # MODELO LINEAL (CORREGIDO)
+  # =========================
+  formula <- as.formula(paste(metric, "~ charge * n_KR + dataset + model"))
+  model_lm <- lm(formula, data = df_all)
+
+  print(summary(model_lm))
+
+  # =========================
+  # Curva de medianas vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(charge)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(
+        title = paste("Median", metric, "vs charge (per model)"),
+        x = "Charge",
+        y = metric
+      )
+  )
+
+  # =========================
+  # Heatmap distribución
+  # =========================
+  df_subset <- df_all %>%
+    filter(dataset %in% c("2A","2B","2C","1A","1B","1C","20"))
+
+  df_counts <- df_subset %>%
+    group_by(dataset, charge, n_KR, model) %>%
+    summarise(count = n(), .groups = "drop") %>%
+    group_by(dataset) %>%
+    mutate(prop = count / sum(count))
+
+  print(
+    ggplot(df_counts, aes(x = n_KR, y = charge, fill = prop)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = count), size = 3) +
+      facet_grid(model ~ dataset) +
+      scale_fill_gradient(low = "white", high = "blue") +
+      theme_minimal() +
+      labs(
+        title = paste("Peptide distribution -", metric),
+        x = "Number of K/R",
+        y = "Charge",
+        fill = "Proportion"
+      )
+  )
+
+ 
+
+  # =========================
+  # Interacción (líneas)
+  # =========================
+# Dentro del loop de métricas (por ejemplo: for(metric in c("PCC", "COS")) )
+# Dentro del loop de métricas (por ejemplo: for(metric in c("PCC", "COS")) )
+
+p <- ggplot(df_all, aes(x = as.numeric(as.character(n_KR)),
+                        y = .data[[metric]],
+                        color = charge,
+                        group = charge)) +
+  stat_summary(fun = median, geom = "line", linewidth = 1.2) +
+  stat_summary(fun = median, geom = "point", size = 2.5) +
+  facet_wrap(~model) +
+  theme_minimal() +
+  labs(
+    title = paste("Interaction: Charge × K/R on", metric),
+    x = "Number of K/R",
+    y = paste("Median", metric),
+    color = "Charge"
+  )
+
+# Exportar a PNG en D:
+ggsave(
+  filename = paste0("D:/Approach_1_Interaction_Charge_KR_", metric, ".png"),
+  plot = p,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+
+
+  # =========================
+  # Heatmap FULL (model × dataset)
+  # =========================
+ # =========================
+# Heatmap FULL (model × dataset)
+# =========================
+
+df_metric_full <- df_all %>%
+  group_by(model, dataset, charge, n_KR) %>%
+  summarise(
+    value = median(.data[[metric]]),
+    .groups = "drop"
+  )
+
+p <- ggplot(df_metric_full, aes(x = n_KR, y = charge, fill = value)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = round(value, 2)), size = 3) +
+  facet_grid(model ~ dataset) +
+  theme_minimal() +
+  labs(
+    title = paste("Heatmap median", metric),
+    x = "Number of K/R",
+    y = "Charge",
+    fill = metric
+  )
+
+print(p)
+
+# ⭐ EXPORTACIÓN DIRECTA A D:/
+ggsave(
+  filename = paste0("D:/heatmap_median_", metric, ".png"),
+  plot = p,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+message("✔ Guardado en: D:/heatmap_median_", metric, ".png")
+
+}
+
+
+
+#########STRUCTURE ANALYSIS##############
+structure_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_2_library.tsv_(12_04_26_2_09)/Structure_training_dataset"
+
+train_names <- c("train_1C","train_2C", "train_80","pretrained")
+
+structure_list <- list()
+
+for (name in train_names) {
+  
+  file_path <- file.path(structure_path, paste0(name, ".csv"))
+  
+  if (file.exists(file_path)) {
+    
+    df <- read.csv(file_path)
+    
+    df$model <- name
+    
+    structure_list[[name]] <- df
+  }
+}
+
+structure_all <- bind_rows(structure_list)
+
+structure_all <- structure_all %>%
+  rename(
+    n_KR = KR_count
+  )
+
+structure_all$n_KR <- as.factor(structure_all$n_KR)
+structure_all$charge <- as.factor(structure_all$charge)
+
+# ============================
+# Heatmap de imbalance (K/R vs Charge)
+# ============================
+
+p_structure <- ggplot(structure_all, aes(x = n_KR, y = charge, fill = count)) +
+  
+  geom_tile(color = "white") +
+  
+  geom_text(aes(label = count), size = 3) +
+  
+  facet_wrap(~model) +
+  
+  scale_fill_gradient(low = "white", high = "red") +
+  
+  theme_minimal(base_size = 12) +
+  
+  labs(
+    title = "Training structure (K/R vs Charge)",
+    x = "Number of K/R",
+    y = "Charge",
+    fill = "Count"
+  )
+
+print(p_structure)
+
+# ⭐ EXPORTACIÓN DIRECTA A D:/
+ggsave(
+  filename = "D:/training_structure_KR_charge.png",
+  plot = p_structure,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+message("✔ Guardado en: D:/training_structure_KR_charge.png")
+
+
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+
+
+# -----------------------------
+# 1. Selección de secuencias GOOD / BAD
+# -----------------------------
+
+df_ref <- df_all %>% 
+  filter(model == "train_80", dataset == "20")
+
+# GOOD (K/R = 0, mejor PCC medio, con ≥2 cargas)
+good_seq <- df_ref %>%
+  filter(n_KR == 0) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(desc(mean_PCC)) %>%
+  slice(1) %>%
+  pull(sequence)
+
+# BAD (K/R = 2, peor PCC medio, con ≥2 cargas)
+bad_seq <- df_ref %>%
+  filter(n_KR == 2) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(mean_PCC) %>%
+  slice(1) %>%
+  pull(sequence)
+
+print(good_seq)
+print(bad_seq)
+
+# -----------------------------
+# 2. Expandir a modelos y cargas
+# -----------------------------
+
+models <- c("train_1C","train_2C", "train_80","pretrained")
+
+good_all <- df_all %>%
+  filter(sequence == good_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+bad_all <- df_all %>%
+  filter(sequence == bad_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+# DEBUG
+print(good_all %>% count(model, charge))
+print(bad_all  %>% count(model, charge))
+
+# -----------------------------
+# 3. Función mirror plot
+# -----------------------------
+
+mirror_plot <- function(real_int, pred_int, title="") {
+  
+  keep <- real_int > 0 | pred_int > 0
+  
+  df <- data.frame(
+    ion = 1:sum(keep),
+    real = real_int[keep],
+    pred = pred_int[keep]
+  )
+  
+  ggplot(df) +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = real),
+                 color = "blue") +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = -pred),
+                 color = "red", alpha = 0.6) +
+    geom_hline(yintercept = 0) +
+    labs(title = title,
+         x = "Fragments",
+         y = "Intensity") +
+    theme_minimal()
+}
+
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+load_predicted_ms2 <- function(model, dataset="20") {
+  read.csv(file.path(base_path, model, "Predicted", dataset, "predicted_ms2.csv"))
+}
+
+load_full_intensity_ms2 <- function() {
+  read.csv(file.path(base_path, "..", "Fragment_intensity", "fragment_intensities.csv"))
+}
+
+fragment_intensity_full <- load_full_intensity_ms2()
+
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+fragment_intensity_full <- load_full_intensity_ms2()
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+
+# -----------------------------
+# 5. LOOP
+# -----------------------------
+
+for (m in models) {
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  # -------- GOOD --------
+  rows <- good_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_good[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+  
+  # -------- BAD --------
+  rows <- bad_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_bad[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+}
+
+# -----------------------------
+# 6. PLOTS FINALES
+# -----------------------------
+
+final_plot <- 
+  wrap_plots(plots_good, nrow = 1) /
+  wrap_plots(plots_bad,  nrow = 1)
+
+print(final_plot)
+
+####Enntropy#
+
+calc_entropy <- function(intensities) {
+  
+  # quitar ceros y NA
+  intensities <- intensities[!is.na(intensities)]
+  intensities <- intensities[intensities > 0]
+  
+  # evitar vector vacío
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  # normalizar a probabilidades
+  p <- intensities / sum(intensities)
+  
+  # calcular entropía
+  entropy <- -sum(p * log(p))
+  
+  
+  return(entropy)
+}
+
+entropy_results <- data.frame()
+
+
+get_entropy_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    entropy_real = calc_entropy(real_int),
+    entropy_pred = calc_entropy(pred_int)
+  )
+}
+
+df_all$entropy_real <- NA
+df_all$entropy_pred <- NA
+
+df_all$delta_entropy <- NA
+df_all$abs_delta_entropy <- NA
+
+for (m in unique(df_all$model)) {
+  
+  cat("Processing model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    row <- df_all[i, ]
+    
+    ent <- get_entropy_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$entropy_real[i] <- ent$entropy_real
+    df_all$entropy_pred[i] <- ent$entropy_pred
+    
+  
+    delta_entropy <- ent$entropy_pred - ent$entropy_real
+    
+    df_all$delta_entropy[i]     <- delta_entropy
+    df_all$abs_delta_entropy[i] <- abs(delta_entropy)
+  }
+}
+
+library(tidyr)
+df_plot_1 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    entropy_real  = median(entropy_real, na.rm = TRUE),
+    entropy_pred  = median(entropy_pred, na.rm = TRUE),
+    delta_entropy = median(abs_delta_entropy, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(entropy_real, entropy_pred),
+    names_to = "type",
+    values_to = "entropy"
+  ) %>%
+  mutate(
+    label = ifelse(type == "entropy_pred",
+                   paste0("Δ=", round(delta_entropy, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_1, aes(x = n_KR, y = entropy, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+calc_sparsity <- function(intensities) {
+  
+  intensities <- intensities[!is.na(intensities)]
+  
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  sparsity <- sum(intensities == 0) / length(intensities)
+  
+  return(sparsity)
+}
+
+get_sparsity_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    sparsity_real = calc_sparsity(real_int),
+    sparsity_pred = calc_sparsity(pred_int)
+  )
+}
+
+# Inicializar columnas
+df_all$sparsity_real <- NA
+df_all$sparsity_pred <- NA
+
+# Loop igual que entropy
+for (m in unique(df_all$model)) {
+  
+  cat("Processing sparsity for model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    
+    row <- df_all[i, ]
+    
+    sp <- get_sparsity_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$sparsity_real[i] <- sp$sparsity_real
+    df_all$sparsity_pred[i] <- sp$sparsity_pred
+    
+    delta_sparsity <- sp$sparsity_pred - sp$sparsity_real
+    
+    df_all$delta_sparsity[i]     <- delta_sparsity
+    df_all$abs_delta_sparsity[i] <- abs(delta_sparsity)
+  }
+}
+
+df_plot_2 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    sparsity_real  = median(sparsity_real, na.rm = TRUE),
+    sparsity_pred  = median(sparsity_pred, na.rm = TRUE),
+    delta_sparsity = median(abs_delta_sparsity, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+  cols = c(sparsity_real, sparsity_pred),
+  names_to = "type",
+  values_to = "sparsity"
+) %>%
+  mutate(
+    label = ifelse(type == "sparsity_pred",
+                   paste0("Δ=", round(delta_sparsity, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_2, aes(x = n_KR, y = sparsity, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+
+####Correlations Study#### 
+df_metrics=df_all%>% group_by(model, n_KR, charge) %>%
+  summarise(mean_PCC=mean(PCC, na.rm=TRUE), mean_sparsity_pred=mean(sparsity_pred, na.rm=TRUE), mean_sparsity_real=mean(sparsity_real, na.rm=TRUE), 
+            mean_entropy_pred=mean(entropy_pred, na.rm=TRUE), mean_entropy_real=mean(entropy_real,na.rm=TRUE), 
+            .groups="drop")
+
+df_metrics_final=df_metrics %>% left_join(structure_all, by=c("model", "n_KR", "charge"))
+df_metrics_final=df_metrics_final %>% filter(model=="train_80")
+
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$count)
+
+ggplot(df_metrics_final, aes(x = mean_sparsity_real, y = mean_PCC)) +
+  geom_point(size = 3, color = "steelblue") +
+  geom_smooth(method = "lm", se = FALSE, color = "red") +
+  
+  geom_text(aes(label = paste0("K/R=", n_KR, ", z=", charge)),
+            vjust = -0.8, size = 3) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "PCC vs Spectral Sparsity (REAL)",
+    x = "Mean Sparsity (Real)",
+    y = "Mean PCC"
+  )
+
+ggplot(df_metrics_final, 
+       aes(x = mean_sparsity_real, 
+           y = mean_PCC,
+           color = factor(charge),
+           size = count)) +
+
+  geom_point(alpha = 0.9) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+
+  theme_minimal() +
+
+  labs(
+    title = "PCC vs Sparsity (Real)",
+    x = "Mean Sparsity",
+    y = "Mean PCC",
+    color = "Charge",
+    size = "Train count"
+  )
+dev.off()
+```
+```{r}
+##EXP_3 with the library.tsv  
+library(dplyr)
+library(ggplot2)
+
+setwd("C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_PDF_R")
+pdf("C:/Users/Adrian/Desktop/ALL_PLOTS_EXP3_library.tsv(13_04_16_14_16).pdf", width = 16, height = 12)
+
+base_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_3_library.tsv(13_04_16_14_16)/Metrics"
+
+
+models <- c("train_1C","train_2C", "train_80","pretrained")
+datasets <- c("20", "1A", "1B", "1C", "2A", "2B", "2C")
+
+df_list <- list()
+
+for (m in models) {
+  for (d in datasets) {
+
+    file_path <- file.path(
+      base_path,
+      m,
+      "Predicted",
+      d,
+      "predicted_ccs.csv"
+    )
+
+    if (file.exists(file_path)) {
+
+      df <- read.csv(file_path)
+
+      cat("\n====================\n")
+      cat("Model:", m, "| Dataset:", d, "\n")
+      cat("====================\n")
+
+      #ver estructura
+      str(df$mod_sites)
+
+      #ver primeras filas
+      print(head(df$mod_sites))
+
+      df$model <- m
+      df$dataset <- d
+
+      df_list[[paste(m, d)]] <- df
+
+    }
+  }
+}
+
+df_all <- bind_rows(df_list)
+
+table(df_all$dataset, df_all$model)
+
+library(dplyr)
+
+#función R²
+r2_alphapept <- function(obs, pred) {
+  df <- data.frame(obs = obs, pred = pred)
+  df <- df[complete.cases(df), ]  # quitar NA
+  
+  model <- lm(obs ~ pred)  
+  
+  yhat <- predict(model)
+  ybar <- mean(df$obs)
+  
+  ssreg <- sum((yhat - ybar)^2)
+  sstot <- sum((df$obs - ybar)^2)
+  
+  r2 <- ssreg / sstot
+  
+  return(r2)
+}
+
+#tabla resumen
+summary_table <- df_all %>%
+  group_by(model, dataset) %>%
+  summarise(
+    n = n(),
+
+    PCC = mean(PCC, na.rm = TRUE),
+    COS = mean(COS, na.rm = TRUE),
+    SA  = mean(SA, na.rm = TRUE),
+    SPC = mean(SPC, na.rm = TRUE),
+
+    # R² usando rt_norm
+    R2_RT  = r2_alphapept(rt_norm, rt_pred),
+
+    # CCS normal
+    R2_CCS = r2_alphapept(ccs, ccs_pred),
+
+    .groups = "drop"
+  ) %>%
+  arrange(model, dataset)
+
+# VER TABLA
+print(summary_table)
+
+
+
+# Orden datasets
+df_all$dataset <- factor(df_all$dataset,
+                         levels = c("20","1A","1B","1C","2A","2B","2C"))
+
+models_to_plot <- c("train_1C","train_2C", "train_80","pretrained")
+
+# Colores
+model_colors <- c(
+  "pretrained" = "#3C5488FF",
+  "train_80"   = "#E64B35FF",
+  "train_1C"   = "#4DBBD5FF",
+  "train_2C"   = "#00A087FF"
+)
+
+
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+  
+  for (m in models_to_plot) {
+    
+    df_model <- df_all %>% filter(model == m)
+    
+    # N por dataset
+    n_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(n = n(), .groups = "drop")
+    
+    # MEDIANAS 
+    median_labels <- df_model %>%
+      group_by(dataset) %>%
+      summarise(med = median(.data[[metric]], na.rm = TRUE), .groups = "drop")
+    
+    # Zoom dinámico
+    y_min <- 0.55
+    y_max <- max(df_model[[metric]], na.rm = TRUE)
+    
+    p <- ggplot(df_model, aes(x = dataset, y = .data[[metric]])) +
+      
+      geom_violin(fill = model_colors[m], alpha = 0.7, trim = FALSE) +
+      
+      geom_boxplot(width = 0.12, fill = "white", outlier.shape = NA) +
+      
+      stat_summary(fun = median, geom = "point",
+                   size = 2.5, color = "black") +
+      
+      geom_text(data = median_labels,
+                aes(x = dataset,
+                    y = med + 0.012,
+                    label = round(med, 3)),
+                size = 3,
+                fontface = "bold") +
+      
+      geom_text(data = n_labels,
+                aes(x = dataset,
+                    y = y_max + 0.005,
+                    label = paste0("N=", n)),
+                size = 3) +
+      
+      coord_cartesian(ylim = c(y_min, 1)) +
+      
+      geom_hline(yintercept = 0.9, linetype = "dashed", color = "gray70") +
+      labs(
+        title = paste(metric, "-", m),
+        x = "Dataset",
+        y = metric
+      ) +
+      
+      theme_minimal(base_size = 12) +
+      theme(
+        plot.title = element_text(hjust = 0.5, face = "bold"),
+        panel.grid.minor = element_blank()
+      )
+    
+    print(p)
+  }
+}
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_rt <- ggplot(df_model, aes(x = rt_norm, y = rt_pred, color = dataset)) +
+    
+    geom_point(alpha = 0.3, size = 1) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+   scale_color_manual(values = c(
+  "20" = "#000000",   # negro
+  "1A" = "#E69F00",   # naranja
+  "1B" = "#56B4E9",   # azul claro
+  "1C" = "#009E73",   # verde
+  "2A" = "#F0E442",   # amarillo
+  "2B" = "#0072B2",  # azul oscuro
+  "2C" = "#D55E00"    # rojo
+   )) +
+    
+    labs(
+      title = paste("RT Prediction -", m),
+      x = "Observed RT (rt_norm)",
+      y = "Predicted RT",
+      color = "Dataset"   
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold"),
+      legend.position = "right"
+    )
+  
+  print(p_rt)
+  
+}
+
+for (m in models_to_plot) {
+  
+  df_model <- df_all %>% filter(model == m)
+  
+  p_ccs <- ggplot(df_model, aes(x = ccs, y = ccs_pred, color = dataset)) +
+    
+    geom_point(alpha = 0.6, size = 1) +
+    
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    
+     
+   scale_color_manual(values = c(
+  "20" = "#000000",   # negro
+  "1A" = "#E69F00",   # naranja
+  "1B" = "#56B4E9",   # azul claro
+  "1C" = "#009E73",   # verde
+  "2A" = "#F0E442",   # amarillo
+  "2B" = "#0072B2",  # azul oscuro
+  "2C" = "#D55E00"    # rojo
+   )) + 
+    
+    labs(
+      title = paste("CCS Prediction -", m),
+      x = "Observed CCS",
+      y = "Predicted CCS",
+      color = "Dataset"
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold"),
+      legend.position = "right"
+    )
+  
+  print(p_ccs)
+}
+
+
+library(dplyr)
+library(ggplot2)
+library(stringr)
+
+# =========================
+# 1. Filtrar casos malos (opcional)
+# =========================
+bad_cases <- df_all %>%
+  filter(PCC < 0.9)
+
+# =========================
+# 2. Añadir variables (UNA sola vez)
+# =========================
+df_all <- df_all %>%
+  mutate(
+    n_KR = str_count(sequence, "[KR]"),
+    has_KR_start = grepl("^[KR]", sequence),
+    has_KR_end = grepl("[KR]$", sequence)
+  )
+
+# Convertir a factor
+df_all$n_KR <- as.factor(df_all$n_KR)
+df_all$charge <- as.factor(df_all$charge)
+df_all$model <- as.factor(df_all$model)
+df_all$dataset <- as.factor(df_all$dataset)
+
+# =========================
+# 3. PCC vs n_KR (por modelo)
+# =========================
+metrics <- c("PCC", "COS")
+
+for (metric in metrics) {
+
+  # =========================
+  # 3. metric vs n_KR (por modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (per model)"))
+  )
+
+  # =========================
+  # 4. metric vs n_KR (dataset + modelo)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = n_KR, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs n_KR (dataset + model)"))
+  )
+
+  # =========================
+  # 5. Curva de medianas 
+  # =========================
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(n_KR)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "median vs n_KR"))
+  )
+
+  # =========================
+  # 6. metric vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]])) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (per model)"))
+  )
+
+  # =========================
+  # 7. metric vs charge + dataset
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = dataset)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge (dataset + model)"))
+  )
+
+  # =========================
+  # 8. Interacción charge + n_KR
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(title = paste(metric, "interaction: charge × n_KR"))
+  )
+
+  # =========================
+  # 9. FULL (modelo × dataset) 
+  # =========================
+ 
+  print(
+    ggplot(df_all, aes(x = charge, y = .data[[metric]], fill = n_KR)) +
+      geom_boxplot(outlier.size = 0.3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(title = paste(metric, "vs charge and n_KR (model × dataset)"))
+  )
+
+  # =========================
+  # MODELO LINEAL (CORREGIDO)
+  # =========================
+  formula <- as.formula(paste(metric, "~ charge * n_KR + dataset + model"))
+  model_lm <- lm(formula, data = df_all)
+
+  print(summary(model_lm))
+
+  # =========================
+  # Curva de medianas vs charge
+  # =========================
+
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(charge)), y = .data[[metric]])) +
+      stat_summary(fun = median, geom = "line", group = 1, color = "red") +
+      stat_summary(fun = median, geom = "point", color = "red") +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(
+        title = paste("Median", metric, "vs charge (per model)"),
+        x = "Charge",
+        y = metric
+      )
+  )
+
+  # =========================
+  # Heatmap distribución
+  # =========================
+  df_subset <- df_all %>%
+    filter(dataset %in% c("2A","2B","2C","1A","1B","1C","20"))
+
+  df_counts <- df_subset %>%
+    group_by(dataset, charge, n_KR, model) %>%
+    summarise(count = n(), .groups = "drop") %>%
+    group_by(dataset) %>%
+    mutate(prop = count / sum(count))
+
+  print(
+    ggplot(df_counts, aes(x = n_KR, y = charge, fill = prop)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = count), size = 3) +
+      facet_grid(model ~ dataset) +
+      scale_fill_gradient(low = "white", high = "blue") +
+      theme_minimal() +
+      labs(
+        title = paste("Peptide distribution -", metric),
+        x = "Number of K/R",
+        y = "Charge",
+        fill = "Proportion"
+      )
+  )
+
+ 
+
+  # =========================
+  # Interacción (líneas)
+  # =========================
+  print(
+    ggplot(df_all, aes(x = as.numeric(as.character(n_KR)),
+                       y = .data[[metric]],
+                       color = charge,
+                       group = charge)) +
+      stat_summary(fun = median, geom = "line", linewidth = 1.2) +
+      stat_summary(fun = median, geom = "point", size = 2.5) +
+      facet_wrap(~model) +
+      theme_minimal() +
+      labs(
+        title = paste("Interaction: Charge × K/R on", metric),
+        x = "Number of K/R",
+        y = paste("Median", metric),
+        color = "Charge"
+      )
+  )
+
+  # =========================
+  # Heatmap FULL (model × dataset)
+  # =========================
+  df_metric_full <- df_all %>%
+    group_by(model, dataset, charge, n_KR) %>%
+    summarise(
+      value = median(.data[[metric]]),
+      .groups = "drop"
+    )
+
+  print(
+    ggplot(df_metric_full, aes(x = n_KR, y = charge, fill = value)) +
+      geom_tile(color = "white") +
+      geom_text(aes(label = round(value, 2)), size = 3) +
+      facet_grid(model ~ dataset) +
+      theme_minimal() +
+      labs(title = paste("Heatmap median PCC"),
+        fill = metric)
+  )
+
+}
+
+
+
+#########STRUCTURE ANALYSIS##############
+structure_path <- "C:/Users/Adrian/OneDrive - UAB/TFM_AM/Output_python/Output_Adrian_script_EXP_3_library.tsv_(13_04_16_14_16)/Structure_training_dataset"
+
+train_names <- c("train_1C","train_2C", "train_80","pretrained")
+
+structure_list <- list()
+
+for (name in train_names) {
+  
+  file_path <- file.path(structure_path, paste0(name, ".csv"))
+  
+  if (file.exists(file_path)) {
+    
+    df <- read.csv(file_path)
+    
+    df$model <- name
+    
+    structure_list[[name]] <- df
+  }
+}
+
+structure_all <- bind_rows(structure_list)
+
+structure_all <- structure_all %>%
+  rename(
+    n_KR = KR_count
+  )
+
+structure_all$n_KR <- as.factor(structure_all$n_KR)
+structure_all$charge <- as.factor(structure_all$charge)
+
+ggplot(structure_all, aes(x = n_KR, y = charge, fill = count)) +
+  
+  geom_tile(color = "white") +
+  
+  geom_text(aes(label = count), size = 3) +
+  
+  facet_wrap(~model) +
+  
+  scale_fill_gradient(low = "white", high = "red") +
+  
+  theme_minimal(base_size = 12) +
+  
+  labs(
+    title = "Training structure (K/R vs Charge)",
+    x = "Number of K/R",
+    y = "Charge",
+    fill = "Count"
+  )
+
+
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+
+
+# -----------------------------
+# 1. Selección de secuencias GOOD / BAD
+# -----------------------------
+
+df_ref <- df_all %>% 
+  filter(model == "train_80", dataset == "20")
+
+# GOOD (K/R = 0, mejor PCC medio, con ≥2 cargas)
+good_seq <- df_ref %>%
+  filter(n_KR == 0) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(desc(mean_PCC)) %>%
+  slice(1) %>%
+  pull(sequence)
+
+# BAD (K/R = 2, peor PCC medio, con ≥2 cargas)
+bad_seq <- df_ref %>%
+  filter(n_KR == 2) %>%
+  group_by(sequence) %>%
+  filter(n_distinct(charge) >= 2) %>%
+  summarise(mean_PCC = mean(PCC), .groups="drop") %>%
+  arrange(mean_PCC) %>%
+  slice(1) %>%
+  pull(sequence)
+
+print(good_seq)
+print(bad_seq)
+
+# -----------------------------
+# 2. Expandir a modelos y cargas
+# -----------------------------
+
+models <- c("train_1C","train_2C", "train_80","pretrained")
+
+good_all <- df_all %>%
+  filter(sequence == good_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+bad_all <- df_all %>%
+  filter(sequence == bad_seq,
+         dataset == "20",
+         model %in% models,
+         charge %in% c(1,2,3))
+
+# DEBUG
+print(good_all %>% count(model, charge))
+print(bad_all  %>% count(model, charge))
+
+# -----------------------------
+# 3. Función mirror plot
+# -----------------------------
+
+mirror_plot <- function(real_int, pred_int, title="") {
+  
+  keep <- real_int > 0 | pred_int > 0
+  
+  df <- data.frame(
+    ion = 1:sum(keep),
+    real = real_int[keep],
+    pred = pred_int[keep]
+  )
+  
+  ggplot(df) +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = real),
+                 color = "blue") +
+    geom_segment(aes(x = ion, xend = ion, y = 0, yend = -pred),
+                 color = "red", alpha = 0.6) +
+    geom_hline(yintercept = 0) +
+    labs(title = title,
+         x = "Fragments",
+         y = "Intensity") +
+    theme_minimal()
+}
+
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+# -----------------------------
+# 4. Carga datos
+# -----------------------------
+load_predicted_ms2 <- function(model, dataset="20") {
+  read.csv(file.path(base_path, model, "Predicted", dataset, "predicted_ms2.csv"))
+}
+
+load_full_intensity_ms2 <- function() {
+  read.csv(file.path(base_path, "..", "Fragment_intensity", "fragment_intensities.csv"))
+}
+
+fragment_intensity_full <- load_full_intensity_ms2()
+
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+fragment_intensity_full <- load_full_intensity_ms2()
+
+plots_good <- list()
+plots_bad  <- list()
+
+cols <- c("b_z1","b_z2","y_z1","y_z2")
+
+# -----------------------------
+# 5. LOOP
+# -----------------------------
+
+for (m in models) {
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  # -------- GOOD --------
+  rows <- good_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_good[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+  
+  # -------- BAD --------
+  rows <- bad_all %>% filter(model == m) %>% arrange(charge)
+  
+  for (i in 1:nrow(rows)) {
+    
+    row <- rows[i,]
+    
+    start <- row$frag_start_idx
+    stop  <- row$frag_stop_idx
+    
+    real_row <- fragment_intensity_full[start:stop, cols]
+    pred_row <- pred_ms2[start:stop, cols]
+    
+    real_int <- c(rbind(real_row$b_z1,
+                        real_row$y_z1,
+                        real_row$b_z2,
+                        real_row$y_z2))
+    
+    pred_int <- c(rbind(pred_row$b_z1,
+                        pred_row$y_z1,
+                        pred_row$b_z2,
+                        pred_row$y_z2))
+    
+    plots_bad[[paste0(m,"_z",row$charge)]] <- mirror_plot(
+      real_int,
+      pred_int,
+      paste0(m,
+             " | z=", row$charge,
+             "\nSeq: ", row$sequence,
+             " \n| K/R=", row$n_KR,
+             " \n| PCC=", round(row$PCC,3))
+    )
+  }
+}
+
+# -----------------------------
+# 6. PLOTS FINALES
+# -----------------------------
+
+final_plot <- 
+  wrap_plots(plots_good, nrow = 1) /
+  wrap_plots(plots_bad,  nrow = 1)
+
+print(final_plot)
+
+####Enntropy#
+
+calc_entropy <- function(intensities) {
+  
+  # quitar ceros y NA
+  intensities <- intensities[!is.na(intensities)]
+  intensities <- intensities[intensities > 0]
+  
+  # evitar vector vacío
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  # normalizar a probabilidades
+  p <- intensities / sum(intensities)
+  
+  # calcular entropía
+  entropy <- -sum(p * log(p))
+  
+  
+  return(entropy)
+}
+
+entropy_results <- data.frame()
+
+
+get_entropy_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    entropy_real = calc_entropy(real_int),
+    entropy_pred = calc_entropy(pred_int)
+  )
+}
+
+df_all$entropy_real <- NA
+df_all$entropy_pred <- NA
+
+df_all$delta_entropy <- NA
+df_all$abs_delta_entropy <- NA
+
+for (m in unique(df_all$model)) {
+  
+  cat("Processing model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    row <- df_all[i, ]
+    
+    ent <- get_entropy_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$entropy_real[i] <- ent$entropy_real
+    df_all$entropy_pred[i] <- ent$entropy_pred
+    
+  
+    delta_entropy <- ent$entropy_pred - ent$entropy_real
+    
+    df_all$delta_entropy[i]     <- delta_entropy
+    df_all$abs_delta_entropy[i] <- abs(delta_entropy)
+  }
+}
+
+df_plot_1 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    entropy_real  = median(entropy_real, na.rm = TRUE),
+    entropy_pred  = median(entropy_pred, na.rm = TRUE),
+    delta_entropy = median(abs_delta_entropy, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(entropy_real, entropy_pred),
+    names_to = "type",
+    values_to = "entropy"
+  ) %>%
+  mutate(
+    label = ifelse(type == "entropy_pred",
+                   paste0("Δ=", round(delta_entropy, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_1, aes(x = n_KR, y = entropy, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+calc_sparsity <- function(intensities) {
+  
+  intensities <- intensities[!is.na(intensities)]
+  
+  if (length(intensities) == 0) {
+    return(NA)
+  }
+  
+  sparsity <- sum(intensities == 0) / length(intensities)
+  
+  return(sparsity)
+}
+
+get_sparsity_for_row <- function(row, fragment_intensity_full, pred_ms2) {
+  
+  start <- row$frag_start
+  stop  <- row$frag_stop
+  
+  cols_keep <- c("b_z1", "b_z2", "y_z1", "y_z2")
+  
+  real_row <- fragment_intensity_full[start:stop, cols_keep]
+  pred_row <- pred_ms2[start:stop, cols_keep]
+  
+  real_int <- c(rbind(
+    real_row$b_z1,
+    real_row$y_z1,
+    real_row$b_z2,
+    real_row$y_z2
+  ))
+  
+  pred_int <- c(rbind(
+    pred_row$b_z1,
+    pred_row$y_z1,
+    pred_row$b_z2,
+    pred_row$y_z2
+  ))
+  
+  list(
+    sparsity_real = calc_sparsity(real_int),
+    sparsity_pred = calc_sparsity(pred_int)
+  )
+}
+
+# Inicializar columnas
+df_all$sparsity_real <- NA
+df_all$sparsity_pred <- NA
+
+# Loop igual que entropy
+for (m in unique(df_all$model)) {
+  
+  cat("Processing sparsity for model:", m, "\n")
+  
+  pred_ms2 <- load_predicted_ms2(m)
+  
+  idx <- which(df_all$model == m)
+  
+  for (i in idx) {
+    
+    
+    row <- df_all[i, ]
+    
+    sp <- get_sparsity_for_row(row,
+                              fragment_intensity_full,
+                              pred_ms2)
+    
+    df_all$sparsity_real[i] <- sp$sparsity_real
+    df_all$sparsity_pred[i] <- sp$sparsity_pred
+    
+    delta_sparsity <- sp$sparsity_pred - sp$sparsity_real
+    
+    df_all$delta_sparsity[i]     <- delta_sparsity
+    df_all$abs_delta_sparsity[i] <- abs(delta_sparsity)
+  }
+}
+
+df_plot_2 <- df_all %>%
+  group_by(model, n_KR, charge) %>%
+  summarise(
+    sparsity_real  = median(sparsity_real, na.rm = TRUE),
+    sparsity_pred  = median(sparsity_pred, na.rm = TRUE),
+    delta_sparsity = median(abs_delta_sparsity, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+  cols = c(sparsity_real, sparsity_pred),
+  names_to = "type",
+  values_to = "sparsity"
+) %>%
+  mutate(
+    label = ifelse(type == "sparsity_pred",
+                   paste0("Δ=", round(delta_sparsity, 3)),
+                   NA)
+  )
+
+ggplot(df_plot_2, aes(x = n_KR, y = sparsity, color = charge, group = charge)) +
+  
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  
+  geom_text(aes(label = label),
+            vjust = -0.8,
+            size = 3,
+            na.rm = TRUE,
+            show.legend = FALSE) +
+  
+  facet_grid(type ~ model) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "Entropy: Real vs Predicted + Δ",
+    x = "Number of K/R",
+    y = "Entropy",
+    color = "Charge"
+  )
+
+
+####Correlations Study#### 
+df_metrics=df_all%>% group_by(model, n_KR, charge) %>%
+  summarise(mean_PCC=mean(PCC, na.rm=TRUE), mean_sparsity_pred=mean(sparsity_pred, na.rm=TRUE), mean_sparsity_real=mean(sparsity_real, na.rm=TRUE), 
+            mean_entropy_pred=mean(entropy_pred, na.rm=TRUE), mean_entropy_real=mean(entropy_real,na.rm=TRUE), 
+            .groups="drop")
+
+df_metrics_final=df_metrics %>% left_join(structure_all, by=c("model", "n_KR", "charge"))
+df_metrics_final=df_metrics_final %>% filter(model=="train_80")
+
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_pred)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_sparsity_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$mean_entropy_real)
+cor.test(df_metrics_final$mean_PCC, df_metrics_final$count)
+
+ggplot(df_metrics_final, aes(x = mean_sparsity_real, y = mean_PCC)) +
+  geom_point(size = 3, color = "steelblue") +
+  geom_smooth(method = "lm", se = FALSE, color = "red") +
+  
+  geom_text(aes(label = paste0("K/R=", n_KR, ", z=", charge)),
+            vjust = -0.8, size = 3) +
+  
+  theme_minimal() +
+  
+  labs(
+    title = "PCC vs Spectral Sparsity (REAL)",
+    x = "Mean Sparsity (Real)",
+    y = "Mean PCC"
+  )
+
+ggplot(df_metrics_final, 
+       aes(x = mean_sparsity_real, 
+           y = mean_PCC,
+           color = factor(charge),
+           size = count)) +
+
+  geom_point(alpha = 0.9) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+
+  theme_minimal() +
+
+  labs(
+    title = "PCC vs Sparsity (Real)",
+    x = "Mean Sparsity",
+    y = "Mean PCC",
+    color = "Charge",
+    size = "Train count"
+  )
+dev.off()
+```
+

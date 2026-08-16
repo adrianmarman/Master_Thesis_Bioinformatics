@@ -1,0 +1,2818 @@
+---
+title: "Analysis_output"
+author: "AM"
+date: "2026-04-15"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+
+library(dplyr)
+library(ggplot2)
+library(stringr)
+
+base_path <- "D:/Nicoline_Adrian_runnin_normal"
+
+workflows <- list.dirs(base_path, recursive = FALSE)
+
+all_list <- list()
+all_list_target <- list()
+all_list_decoy <- list()
+all_list_pin <- list()
+
+# Función robusta para leer TSV
+safe_read_tsv <- function(file){
+
+  # Leer líneas
+  lines <- readLines(file, warn = FALSE)
+
+  # Arreglar tabs internos tras ";"
+  lines <- gsub(";\t", ";", lines)
+
+  # Archivo temporal
+  tmp <- tempfile(fileext = ".tsv")
+
+  writeLines(lines, tmp)
+
+  # Leer robustamente
+  df <- read.delim(
+    tmp,
+    sep = "\t",
+    header = TRUE,
+    fill = TRUE,
+    quote = "",
+    comment.char = "",
+    check.names = FALSE
+  )
+
+  return(df)
+}
+
+for (wf in workflows) {
+
+  wf_name <- basename(wf)
+
+  samples <- list.dirs(wf, recursive = FALSE)
+  samples <- samples[!samples %in% wf]
+
+  # Excluir carpetas técnicas
+  samples <- samples[
+    !basename(samples) %in% c(
+      "MSBooster",
+      "logs",
+      "temp"
+    )
+  ]
+
+  for (samp in samples) {
+
+    sample_name <- basename(samp)
+
+    cat("\n====================\n")
+    cat("Workflow:", wf_name, "\n")
+    cat("Sample:", sample_name, "\n")
+
+    # Buscar archivos
+    psm_file <- list.files(
+      samp,
+      pattern = "^psm.tsv$",
+      full.names = TRUE
+    )
+
+    target_file <- list.files(
+      samp,
+      pattern = "target.*tsv$",
+      full.names = TRUE
+    )
+
+    decoy_file <- list.files(
+      samp,
+      pattern = "decoy.*tsv$",
+      full.names = TRUE
+    )
+
+    pin_file <- list.files(
+      samp,
+      pattern = "\\.pin$",
+      full.names = TRUE
+    )
+
+    # Check obligatorio
+    if (length(psm_file) == 0 ||
+        length(target_file) == 0 ||
+        length(decoy_file) == 0 ||
+        length(pin_file) == 0) {
+
+      cat("❌ Missing files in:",
+          wf_name,
+          sample_name,
+          "\n")
+
+      next
+    }
+
+    # Seleccionar pin correcto
+    if (any(str_detect(basename(pin_file), "edited"))) {
+
+      pin_file <- pin_file[
+        str_detect(basename(pin_file), "edited")
+      ][1]
+
+    } else {
+
+      pin_file <- pin_file[1]
+    }
+
+    # Leer robustamente
+    df_psm <- tryCatch({
+
+      safe_read_tsv(psm_file[1])
+
+    }, error = function(e){
+
+      cat("❌ ERROR PSM:\n")
+      cat(e$message, "\n")
+
+      return(NULL)
+    })
+
+    df_target <- tryCatch({
+
+      safe_read_tsv(target_file[1])
+
+    }, error = function(e){
+
+      cat("❌ ERROR TARGET:\n")
+      cat(e$message, "\n")
+
+      return(NULL)
+    })
+
+    df_decoy <- tryCatch({
+
+      safe_read_tsv(decoy_file[1])
+
+    }, error = function(e){
+
+      cat("❌ ERROR DECOY:\n")
+      cat(e$message, "\n")
+
+      return(NULL)
+    })
+
+    df_pin <- tryCatch({
+
+      safe_read_tsv(pin_file)
+
+    }, error = function(e){
+
+      cat("❌ ERROR PIN:\n")
+      cat(e$message, "\n")
+
+      return(NULL)
+    })
+
+    # Saltar si algo falló
+    if (is.null(df_psm) ||
+        is.null(df_target) ||
+        is.null(df_decoy) ||
+        is.null(df_pin)) {
+
+      cat("⚠️ Skipping sample\n")
+      next
+    }
+
+    # Saltar runs vacíos
+    if (nrow(df_psm) == 0) {
+
+      cat("⚠️ Empty PSM:",
+          wf_name,
+          sample_name,
+          "\n")
+
+      next
+    }
+
+    # Añadir metadata
+    df_psm <- df_psm %>%
+      mutate(
+        workflow = wf_name,
+        sample = sample_name
+      )
+
+    df_target <- df_target %>%
+      mutate(
+        workflow = wf_name,
+        sample = sample_name,
+        type = "Target"
+      )
+
+    df_decoy <- df_decoy %>%
+      mutate(
+        workflow = wf_name,
+        sample = sample_name,
+        type = "Decoy"
+      )
+
+    df_pin <- df_pin %>%
+      mutate(
+        workflow = wf_name,
+        sample = sample_name
+      )
+
+    # Forzar tipo consistente
+    if ("Spectrum" %in% colnames(df_psm)) {
+
+      df_psm$Spectrum <- as.character(df_psm$Spectrum)
+    }
+
+    # ID único
+    run_id <- paste(
+      wf_name,
+      sample_name,
+      sep = "__"
+    )
+
+    # Guardar
+    all_list[[run_id]] <- df_psm
+    all_list_target[[run_id]] <- df_target
+    all_list_decoy[[run_id]] <- df_decoy
+    all_list_pin[[run_id]] <- df_pin
+
+    cat("✅ Loaded successfully\n")
+  }
+}
+```
+
+
+```{r}
+# Combinar datasets
+all_data        <- bind_rows(all_list)              # psm.tsv
+all_target_psm  <- bind_rows(all_list_target)
+all_decoy_psm   <- bind_rows(all_list_decoy)
+df_all_psm      <- bind_rows(all_target_psm, all_decoy_psm)
+all_pin         <- bind_rows(all_list_pin)
+
+df_full <- inner_join(
+  all_pin, 
+  df_all_psm, 
+  by = c("SpecId" = "PSMId", "workflow" = "workflow", "sample" = "sample")
+)
+
+df_full <- df_full %>%
+  mutate(
+    # 1) Extraer la parte central entre puntos (peptide con mods)
+    peptide_clean = str_extract(peptide, "(?<=\\.).*(?=\\.)"),
+
+    # 2) Quitar carga final si existe
+    peptide_clean = str_remove(peptide_clean, "[0-9]+$"),
+
+    # 3) Quitar guiones
+    peptide_clean = str_replace_all(peptide_clean, "-", ""),
+
+    # 4) Secuencia SIN mods (solo letras)
+    sequence = peptide_clean,
+
+    # quitar todas las modificaciones [xxx]
+    sequence = str_remove_all(sequence, "\\[[^\\]]+\\]"),
+
+    # quitar prefijos tipo n[42], n[Acetyl], etc.
+    sequence = str_remove(sequence, "^n[^A-Z]*"),
+
+    # quitar cualquier cosa no aminoácido al inicio
+    sequence = str_remove(sequence, "^[^A-Z]+")
+  )
+
+
+
+  df_full <- df_full %>%
+  mutate(
+    starts_KR = str_detect(sequence, "^[KR]"),
+    ends_KR = str_detect(sequence, "[KR]$"),
+    n_KR = str_count(sequence, "[KR]"),
+    internal_KR = str_detect(substr(sequence, 2, nchar(sequence)-1), "[KR]"),
+
+    group = case_when(
+      starts_KR & !internal_KR & !ends_KR ~ "1A",
+      starts_KR & internal_KR & !ends_KR ~ "1B",
+      !starts_KR & !internal_KR & !ends_KR ~ "2A",
+      !starts_KR & internal_KR & !ends_KR ~ "2B", 
+      ends_KR ~ "Tryptic"
+    ),
+
+    group_C = case_when(
+      starts_KR ~ "1C",
+      TRUE ~ "2C"
+    )
+  ) 
+  
+all_data <- all_data %>%
+  mutate(
+    starts_KR = str_detect(Peptide, "^[KR]"),
+    ends_KR = str_detect(Peptide, "[KR]$"),
+    n_KR = str_count(Peptide, "[KR]"),
+    internal_KR = str_detect(substr(Peptide, 2, nchar(Peptide)-1), "[KR]"),
+
+    group = case_when(
+      starts_KR & !internal_KR & !ends_KR ~ "1A",
+      starts_KR & internal_KR & !ends_KR ~ "1B",
+      !starts_KR & !internal_KR & !ends_KR ~ "2A",
+      !starts_KR & internal_KR & !ends_KR ~ "2B", 
+      ends_KR ~ "Tryptic"
+    ),
+
+    group_C = case_when(
+      starts_KR ~ "1C",
+      TRUE ~ "2C"
+    )
+  )
+
+all_data <- all_data %>%
+  mutate(
+    ScanNr = as.numeric(str_extract(Spectrum, "(?<=\\.)\\d+(?=\\.)"))
+  )
+
+
+```
+
+
+
+```{r}
+#Countin PSMs for each workflow and sample: 
+data_frame_1 <- all_data %>%
+  group_by(workflow, sample) %>%
+  summarise(n_psm = n(), .groups = "drop")
+
+df_grouped <- data_frame_1 %>%
+  mutate(group_sample = str_extract(sample, "^[A-Z]+[0-9]*"))
+
+df_summary <- df_grouped %>%
+  group_by(workflow, group_sample) %>%
+  summarise(
+    total_psm = sum(n_psm, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+df_summary <- df_summary %>%
+  group_by(group_sample) %>%
+  mutate(
+    ref_A = total_psm[str_detect(workflow, "WF_A")],
+    perc_vs_A = (total_psm / ref_A - 1) * 100
+  ) %>%
+  ungroup()
+
+df_summary <- df_summary %>%
+  mutate(
+    label = paste0(
+      round(total_psm),
+      "\n(",
+      sprintf("%+.1f", perc_vs_A),
+      "%)"
+    )
+  )
+
+label_text <- df_summary %>%
+  mutate(
+    wf_short = case_when(
+      str_detect(workflow, "WF_A") ~ "A",
+      str_detect(workflow, "WF_B") ~ "B",
+      str_detect(workflow, "WF_C") ~ "C",
+      str_detect(workflow, "DIANN") ~ "DIANN"
+    )
+  ) %>%
+  arrange(group_sample, wf_short) %>%
+  mutate(
+    line = paste0(
+      group_sample, " - ",
+      wf_short, ": ",
+      round(total_psm),
+      " (", sprintf("%+.1f", perc_vs_A), "%)"
+    )
+  ) %>%
+  pull(line) %>%
+  paste(collapse = "\n")
+
+
+ggplot(data_frame_1, aes(x=sample, y=n_psm, fill=workflow)) +
+  geom_bar(stat="identity", position="dodge") +
+
+  annotate(
+    "label",
+    x = Inf, y = Inf,
+    label = label_text,
+    hjust = 1.05, vjust = 1.1,
+    size = 3.5
+  ) +
+
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle=90),
+    plot.margin = margin(10, 120, 10, 10)
+  )
+ggsave(
+  filename = "D:/Figure_PSMs_Workflows.png",
+  plot = last_plot(),
+  width = 16,
+  height = 6,
+  dpi = 300
+)
+
+data_frame_1 <- all_data %>%
+  group_by(workflow, sample) %>%
+  summarise(n_psm = n(), .groups = "drop")
+
+sample_order <- data_frame_1 %>%
+  distinct(sample) %>% 
+  mutate(sample_label = paste0("S", row_number()))
+
+data_frame_1 <- data_frame_1 %>%
+  left_join(sample_order, by = "sample") %>%
+  mutate(
+    sample_label = factor(sample_label, levels = paste0("S", 1:86))
+  )
+data_frame_plot <- data_frame_1 %>%
+  filter(sample_label %in% paste0("S", 44:86))
+
+
+
+ggplot(data_frame_plot, aes(x = sample_label, y = n_psm, fill = workflow)) +
+  geom_bar(stat="identity", position="dodge") +
+
+  annotate(
+    "label",
+    x = length(unique(data_frame_plot$sample_label)) / 2,   # centro del eje X
+    y = max(data_frame_plot$n_psm) * 0.9,                  # 75% del eje Y
+    label = label_text,
+    size = 6,                                               # más grande
+    label.size = 0.5,                                       # borde
+    label.padding = unit(0.5, "lines"),                     # padding interno
+    fill = "white",                                         # fondo blanco
+    alpha = 0.9                                              # ligeramente transparente
+  ) +
+
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 90),
+    plot.margin = margin(10, 120, 10, 10)
+  )
+
+library(dplyr)
+
+
+
+library(dplyr)
+library(ggplot2)
+
+data_frame_3 <- all_data %>%
+  group_by(workflow,group, Charge, n_KR) %>%
+  summarise(n_psm = n(), .groups = "drop")
+
+df_clean <- data_frame_3 %>%
+  filter(!is.na(n_psm)) %>% 
+  mutate(
+    Charge = factor(Charge),
+    n_KR = as.numeric(n_KR)
+  )
+
+ggplot(df_clean, aes(x = n_KR, y = Charge)) +
+  geom_tile(color = "black", fill = "white") +
+  geom_text(aes(label = n_psm), size = 4) +
+  facet_grid(workflow ~ group, scales = "free_x") +
+  scale_x_continuous(breaks = sort(unique(df_clean$n_KR))) +
+  theme_minimal() +
+  labs(
+    x = "Number of K/R in peptide",
+    y = "Charge"
+  )
+
+
+tabla_word <- data_frame_3 %>%
+  arrange(workflow, group, Charge, n_KR) %>%
+  tidyr::pivot_wider(
+    names_from = n_KR,
+    values_from = n_psm,
+    names_prefix = "KR_"
+  )
+
+View(tabla_word)
+
+#"Fragpipe_v_24_1_AM_WF_A_1_msbooster_jar_khevin_VPN"
+
+
+df <- data_frame_3 %>%
+  filter(Charge <= 3) %>%
+  mutate(
+    charge = factor(Charge),
+    workflow = factor(workflow),
+    KR = factor(n_KR)
+  ) %>%
+  group_by(group, KR, charge) %>%
+  mutate(
+    baseline = n_psm[workflow == "WF_A"],
+    perc_change = (n_psm - baseline) / baseline * 100
+  ) %>%
+  ungroup()
+
+groups = unique(data_frame_3$group)
+
+for (g in groups) {
+  
+  dodge <- position_dodge(width = 0.95)
+
+  p <- df %>%
+    filter(group == g) %>%
+    ggplot(aes(x = KR,
+               y = n_psm,
+               fill = workflow)) +
+    geom_col(position = dodge, width = 0.7) +
+    geom_text(
+      aes(label = ifelse(workflow == "WF_A",
+                         "0%",
+                         paste0(sprintf("%.1f", perc_change), "%"))),
+      position = dodge,
+      vjust = -0.3,
+      size = 2
+    ) +
+    facet_wrap(~charge, nrow = 1) +
+    labs(
+      title = paste("Group:", g),
+      x = "Number of K/R",
+      y = "PSMs"
+    ) +
+    theme_bw(base_size = 10) +
+    theme(
+      strip.background = element_rect(fill = "white"),
+      strip.text = element_text(size = 8),
+      legend.text = element_text(size = 6),
+      legend.title = element_text(size = 7),
+      legend.key.size = unit(0.3, "cm")
+    )
+
+  print(p)
+
+  # ⭐ EXPORTACIÓN AUTOMÁTICA
+  ggsave(
+    filename = paste0("plot_group_", g, ".png"),
+    plot = p,
+    width = 10,       # en pulgadas
+    height = 4,       # ajusta si quieres
+    dpi = 300         # alta calidad para TFM
+  )
+}
+
+
+
+
+```
+
+
+
+
+```{r}
+library(stringr)
+library(dplyr)
+library(ggplot2)
+
+library(dplyr)
+library(ggplot2)
+
+
+df_all_psm <- df_full %>% filter(type=="Target")  %>%
+  mutate(q.value = ifelse(`q-value` == 0, 1e-10, `q-value`)) %>%
+  group_by(group) %>%
+  arrange(q.value, .by_group = TRUE) %>%
+  mutate(cum_psm = row_number()) %>%
+  ungroup()
+
+pdf("ECDF_by_group.pdf", width = 8, height = 6)
+library(patchwork)
+groups=unique(df_all_psm$group)
+for (g in groups) {
+  
+  df_g <- df_all_psm %>% filter(group == g)
+  
+  p_full <- ggplot(df_g, aes(x = q.value, color = workflow)) +
+    
+    stat_ecdf(linewidth = 0.1) +
+    
+  scale_x_log10(
+  breaks = c(
+  1e-5, 2e-5, 5e-5,
+  1e-4, 2e-4, 5e-4,
+  1e-3, 2e-3, 5e-3,
+  1e-2, 2e-2, 5e-2,
+  1e-1
+  ), labels = scales::label_scientific())   +
+    
+    geom_vline(xintercept = 0.01,linetype = "dashed") +
+    
+    coord_cartesian(
+      xlim = c(min(df_g$q.value), max(df_g$q.value)),
+      ylim = c(0, 1)
+    ) +
+    
+    scale_y_continuous(limits= c(0,1), breaks= seq(0,1,0.05)) +
+    
+    labs(
+      title = paste("Group:", g),
+      x = "FDR threshold",
+      y = "ECDF",
+      color = "Workflow"
+    ) +
+    
+    theme_minimal(base_size = 11) +
+    
+    theme(
+      legend.position = "bottom",
+      legend.text = element_text(size = 7),
+      legend.title = element_text(size = 8),
+      legend.key.width = unit(1, "cm"),
+      panel.grid.minor = element_blank()
+    ) +
+    
+    guides(color = guide_legend(nrow = 2))
+  
+  print(p_full)
+ 
+}
+
+# cerrar PDF
+dev.off()
+
+thresholds <- c(0.01, 0.02,0.03,0.04,0.05)
+psm_counts <- df_all_psm %>%
+  filter(type == "Target") %>%
+  group_by(group, workflow) %>%
+  summarise(
+    PSM_1 = sum(q.value <= thresholds[1]),
+    PSM_2 = sum(q.value <= thresholds[2]),
+    PSM_3 = sum(q.value <= thresholds[3]),
+    PSM_4 = sum(q.value <= thresholds[4]),
+    PSM_5 = sum(q.value <= thresholds[5]),
+    .groups = "drop"
+  )
+
+library(pracma)
+
+auc_results <- df_all_psm %>%
+  filter(type == "Target") %>%
+  group_by(group, workflow) %>%
+  arrange(q.value) %>%
+  group_modify(~{
+    
+    df <- .x
+    
+    tibble(
+      AUC_1 = trapz(
+        df$q.value[df$q.value <= thresholds[1]],
+        (1:sum(df$q.value <= 0.01)) / max(df$cum_psm)
+      ),
+      
+      AUC_2 = trapz(
+        df$q.value[df$q.value <= thresholds[2]],
+        (1:sum(df$q.value <= 0.02)) / max(df$cum_psm)
+      ),
+      
+      AUC_3 = trapz(
+        df$q.value[df$q.value <= thresholds[3]],
+        (1:sum(df$q.value <= 0.03)) / max(df$cum_psm)
+      ), 
+      
+      AUC_4 = trapz(
+        df$q.value[df$q.value <= thresholds[4]],
+        (1:sum(df$q.value <= 0.04)) / max(df$cum_psm)
+      ),
+      
+      AUC_5 = trapz(
+        df$q.value[df$q.value <= thresholds[5]],
+        (1:sum(df$q.value <= 0.05)) / max(df$cum_psm)
+      )
+    )
+    
+  }) %>%
+  ungroup()
+
+results_AUC_PSMS <- left_join(psm_counts, auc_results,
+                     by = c("group", "workflow"))
+library(tidyverse)
+
+df_psm_long <- results_AUC_PSMS %>%
+  pivot_longer(
+    cols = starts_with("PSM_"),
+    names_to = "replicate",
+    values_to = "PSMs"
+    
+  )
+
+
+library(dplyr)
+library(ggplot2)
+library(stringr)
+
+# Convertir "PSM_1", "PSM_2", ... a FDR (%) = 1, 2, 3, ...
+df_psm_long <- df_psm_long %>%
+  mutate(
+    FDR = str_extract(replicate, "\\d+") %>% as.numeric()
+  )
+
+plot_psm_fdr <- ggplot(df_psm_long,
+       aes(x = FDR, y = PSMs, color = workflow, group = workflow)) +
+  geom_line(size = 1) +
+  geom_point(size = 3, shape = 21, fill = "white", stroke = 1) +
+  facet_wrap(~group, scales = "free_y") +
+  theme_minimal(base_size = 13) +
+  labs(
+    title = "Cumulative PSM identification across FDR thresholds",
+    subtitle = "Workflow performance across structural groups",
+    x = "FDR threshold (%)",
+    y = "PSMs"
+  ) +
+  scale_x_continuous(
+    breaks = unique(df_psm_long$FDR),
+    labels = paste0(unique(df_psm_long$FDR), "%")
+  )
+
+plot_psm_fdr <- ggplot(df_psm_long,
+       aes(x = FDR, y = PSMs, color = workflow, group = workflow)) +
+  geom_line(size = 1) +
+  geom_point(size = 3, shape = 21, fill = "white", stroke = 1) +
+  facet_wrap(~group, scales = "free_y") +
+  theme_minimal(base_size = 13) +
+  labs(
+    title = "Cumulative PSM identification across FDR thresholds",
+    subtitle = "Workflow performance across structural groups",
+    x = "FDR threshold (%)",
+    y = "PSMs"
+  ) +
+  scale_x_continuous(
+    breaks = unique(df_psm_long$FDR),
+    labels = paste0(unique(df_psm_long$FDR), "%")
+  )
+
+
+# Mostrar plot
+print(plot_psm_fdr)
+
+# Exportar a D:/
+ggsave("D:/plot_psm_fdr.png", plot_psm_fdr, width = 10, height = 6, dpi = 300)
+
+
+
+
+library(tidyr)
+
+pdf("PSM_vs_FDR_by_group.pdf", width = 8, height = 6)
+library(ggbreak)
+
+# Preparar datos (como ya hiciste)
+df_plot <- df_all_psm %>%
+  arrange(workflow, group, q.value) %>%
+  group_by(workflow, group) %>%
+  mutate(cum_psm = row_number()) %>%
+  ungroup()
+
+# Lista de grupos
+groups <- unique(df_plot$group)
+
+for (g in groups) {
+
+  df_g <- df_plot %>% filter(group == g)
+
+  min_q <- min(df_g$q.value[df_g$q.value > 0], na.rm = TRUE)
+  max_q <- max(df_g$q.value[df_g$q.value > 0], na.rm = TRUE)
+  min_psm <- min(df_g$cum_psm, na.rm=TRUE)
+  max_psm <- max(df_g$cum_psm, na.rm=TRUE)
+  
+
+  p <- ggplot(df_g, aes(x = q.value, y = cum_psm, color = workflow)) +
+    geom_step(size = 0.1) +
+    
+    scale_x_log10(breaks = scales::breaks_log(n=6), labels=scales::label_scientific()) +
+    
+    coord_cartesian(xlim = c(min_q, 0.95*max_q), ylim=c(min_psm,max_psm)) +
+    
+    geom_vline(xintercept = 0.01, linetype = "dashed", linewidth = 0.8) +
+    
+    labs(
+      title = paste("Group:", g),
+      x = "FDR threshold",
+      y = "Identified PSMs",
+      color = "Workflow"
+    ) +
+    
+    theme_minimal(base_size = 11) +
+    
+    theme(
+      legend.position = "bottom",
+      legend.text = element_text(size = 7),
+      legend.title = element_text(size = 8),
+      legend.key.width = unit(1, "cm"),
+      panel.grid.minor = element_blank()
+    ) +
+    
+    guides(color = guide_legend(nrow = 2))
+
+  print(p)
+}
+
+dev.off()
+
+  
+library(tidyr)
+
+
+library(tidyr)
+library(dplyr)
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(tidyverse)
+
+
+library(dplyr)
+library(tidyr)
+
+df_analysis <- df_full %>%
+  # 1. Crear los bins
+  mutate(FDR_bin = case_when(
+    `q-value` <= 0.01 ~ "0-1%",
+    `q-value` <= 0.02 ~ "1-2%",
+    `q-value` <= 0.03 ~ "2-3%",
+    `q-value` <= 0.04 ~ "3-4%",
+    `q-value`<= 0.05 ~ "4-5%",
+    TRUE ~ NA_character_
+  )) %>%  
+  # 2. Crear la zona Low/High
+  mutate(FDR_zone = ifelse(FDR_bin == "0-1%", "Low", "High")) %>% 
+  # 3. Filtrar lo que no entra en el 5%
+  filter(!is.na(FDR_bin))
+
+
+
+library(effsize)
+
+library(effsize)
+library(dplyr)
+
+# Definimos tu lista de features clave
+features_to_plot <- c(
+  "weighted_spectral_entropy",
+  "hypergeometric_probability",
+  "intersection",
+  "delta_RT_loess_real",
+  "top6_matched_intensity",
+  "delta_hyperscore",
+  "matched_ion_num",
+  "log10_evalue"
+)
+
+
+
+library(ggradar) # Si no lo tienes: devtools::install_github("ricardo-bion/ggradar")
+library(dplyr)
+library(tidyr)
+library(scales)
+
+
+safe_cor <- function(x, y) {
+  ok <- complete.cases(x, y)
+  if (sum(ok) < 10) return(NA_real_)
+  cor(x[ok], y[ok], method = "spearman")
+}
+
+cor_score <- df_analysis%>%
+  filter(!is.na(FDR_zone)) %>%
+  group_by(workflow, FDR_zone) %>%
+  summarise(
+    across(
+      where(is.numeric) & !matches("^score$"),
+      ~ safe_cor(score, .x),
+      .names = "cor_{.col}"
+    ),
+    .groups = "drop"
+  )
+
+cor_score
+
+
+
+cor_long <- cor_score %>%
+  pivot_longer(
+    -c(workflow, FDR_zone),
+    names_to = "feature",
+    values_to = "cor"
+  ) %>%
+  mutate(feature = gsub("cor_", "", feature))
+
+
+
+
+
+features_to_plot <- c(
+  "weighted_spectral_entropy",
+  "hypergeometric_probability",
+  "delta_hyperscore",
+  "matched_ion_num"
+)
+
+
+library(introdataviz)
+plot_feature <- function(df, feature, groups_sel, y_limits = NULL) {
+  
+  p <- ggplot(
+    df %>% filter(group %in% groups_sel),
+    aes(x = workflow, y = .data[[feature]], fill = type)
+  ) +
+    
+    introdataviz::geom_split_violin(trim = TRUE) +  
+    
+    geom_boxplot(
+      width = 0.1,
+      outlier.shape = NA,
+      fill = "white",
+      color = "black"
+    ) +
+    
+    facet_grid(FDR_zone ~ group, scales="free_y") +
+    
+    scale_fill_brewer(palette = "Dark2", name = "Type") +
+    
+    theme_minimal() +
+    
+    labs(
+      title = paste(feature, "separation"),
+      subtitle = paste("Target vs Decoy in", paste(groups_sel, collapse = ", ")),
+      x = "Workflow",
+      y = feature
+    ) +
+    
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  
+  if (!is.null(y_limits)) {
+    p <- p + coord_cartesian(ylim = y_limits)
+  }
+  
+  return(p)
+}
+
+pdf("All_feature_distributions.pdf", width = 12, height = 7)
+
+for (feat in features_to_plot) {
+  
+  print(plot_feature(df_analysis, feat, c("1A","1B")))
+  print(plot_feature(df_analysis, feat, c("2A","2B")))
+  print(plot_feature(df_analysis, feat, c("Tryptic")))
+  
+}
+
+dev.off()
+
+
+
+features_DL <- c(
+  "weighted_spectral_entropy",
+  "hypergeometric_probability",
+  "delta_RT_loess",
+  "delta_IM_loess",
+  "intersection"
+)
+features_noDL <- c(
+  "log10_evalue",
+  "delta_hyperscore",
+  "matched_ion_num",
+  "complementary_ions"
+)
+
+
+# Función optimizada para vectores
+calc_separation_vec <- function(feature_values, types) {
+  keep <- !is.na(feature_values) & !is.na(types)
+  f <- feature_values[keep]
+  t <- types[keep]
+  
+  if (length(unique(t)) < 2) return(NA_real_)
+  
+  counts <- table(t)
+  if (any(counts < 3)) return(NA_real_)
+  
+  tryCatch({
+    d <- cohen.d(f ~ as.factor(t))
+    return(d$estimate)
+  }, error = function(e) return(NA_real_))
+}
+
+# Ejecutar el resumen para TODAS las features
+df_sep_DL <- df_analysis %>%
+  group_by(workflow, group, FDR_zone) %>%
+  summarise(
+    across(
+      all_of(features_DL),
+      ~ calc_separation_vec(.x, type),
+      .names = "sep_{.col}"
+    ),
+    n_targets = sum(type == "Target", na.rm = TRUE),
+    n_decoys = sum(type == "Decoy", na.rm = TRUE),
+    .groups = "drop"
+  )
+
+df_sep_noDL <- df_analysis %>%
+  group_by(workflow, group, FDR_zone) %>%
+  summarise(
+    across(
+      all_of(features_noDL),
+      ~ calc_separation_vec(.x, type),
+      .names = "sep_{.col}"
+    ),
+    n_targets = sum(type == "Target", na.rm = TRUE),
+    n_decoys = sum(type == "Decoy", na.rm = TRUE),
+    .groups = "drop"
+  )
+
+
+print(df_sep_DL)
+print(df_sep_noDL)
+
+df_plot_DL <- df_sep_DL %>%
+  mutate(workflow_short = case_when(
+    grepl("DIANN", workflow) ~ "DIA-NN",
+    grepl("_WF_B_", workflow) ~ "WF_B",
+    grepl("_WF_C_", workflow) ~ "WF_C",
+    TRUE ~ workflow
+  )) %>%
+  pivot_longer(
+    cols = starts_with("sep_"),
+    names_to = "feature",
+    values_to = "cohen_d"
+  ) %>%
+  mutate(
+    cohen_d_abs = abs(cohen_d),
+    feature = gsub("sep_", "", feature)
+  ) %>%
+  filter(workflow_short != "WF_A")   # <-- ELIMINAMOS WF_A
+
+df_plot_noDL <- df_sep_noDL %>%
+  mutate(workflow_short = case_when(
+    grepl("DIANN", workflow) ~ "DIA-NN",
+    grepl("_WF_A_", workflow) ~ "WF_A",
+    grepl("_WF_B_", workflow) ~ "WF_B",
+    grepl("_WF_C_", workflow) ~ "WF_C",
+    TRUE ~ workflow
+  )) %>%
+  pivot_longer(
+    cols = starts_with("sep_"),
+    names_to = "feature",
+    values_to = "cohen_d"
+  ) %>%
+  mutate(
+    cohen_d_abs = abs(cohen_d),
+    feature = gsub("sep_", "", feature)
+  )
+p_DL=ggplot(df_plot_DL, aes(x = feature, y = cohen_d_abs, fill = workflow_short)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  facet_grid(group ~ FDR_zone, scales = "free_y") +
+  coord_flip() +
+  scale_fill_brewer(palette = "Set1") +
+  labs(
+    title = "DL Features – Target–Decoy Separation",
+    subtitle = "|Cohen’s d| for DL features (WF_B, WF_C, DIA-NN)",
+    x = "Feature",
+    y = "|d|"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    strip.text = element_text(face = "bold"),
+    panel.border = element_rect(color = "gray80", fill = NA)
+  )
+p_noDL=ggplot(df_plot_noDL, aes(x = feature, y = cohen_d_abs, fill = workflow_short)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  facet_grid(group ~ FDR_zone, scales = "free_y") +
+  coord_flip() +
+  scale_fill_brewer(palette = "Set1") +
+  labs(
+    title = "Non‑DL Features – Target–Decoy Separation",
+    subtitle = "|Cohen’s d| for classical features (WF_A, WF_B, WF_C, DIA-NN)",
+    x = "Feature",
+    y = "|d|"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    strip.text = element_text(face = "bold"),
+    panel.border = element_rect(color = "gray80", fill = NA)
+  )
+ggsave(
+  filename = "D:/DL_features_CohenD.png",
+  plot = p_DL,
+  width = 12,
+  height = 8,
+  dpi = 300
+)
+ggsave(
+  filename = "D:/nonDL_features_CohenD.png",
+  plot = p_noDL,
+  width = 12,
+  height = 8,
+  dpi = 300
+)
+
+features_DL <- c(
+  "weighted_spectral_entropy",
+  "intersection",
+  "hypergeometric_probability",
+  "delta_RT_loess",
+  "delta_IM_loess"
+)
+
+df_DL <- df_analysis %>% 
+  filter(workflow %in% c("WF_B", "WF_C", "DIANN"))
+
+pdf("DL_feature_distributions.pdf", width = 12, height = 7)
+
+for (feat in features_DL) {
+  print(plot_feature(df_DL, feat, c("1A","1B")))
+  print(plot_feature(df_DL, feat, c("2A","2B")))
+  print(plot_feature(df_DL, feat, c("Tryptic")))
+}
+
+dev.off()
+features_noDL <- c(
+  "matched_ion_num",
+  "delta_hyperscore",
+  "log10_evalue",
+  "complementary_ions"
+)
+
+df_noDL <- df_analysis %>% 
+  filter(workflow %in% c("WF_A", "WF_B", "WF_C", "DIANN"))
+
+pdf("noDL_feature_distributions.pdf", width = 12, height = 7)
+
+for (feat in features_noDL) {
+  print(plot_feature(df_noDL, feat, c("1A","1B")))
+  print(plot_feature(df_noDL, feat, c("2A","2B")))
+  print(plot_feature(df_noDL, feat, c("Tryptic")))
+}
+
+dev.off()
+
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(stringr)
+
+# Consistent workflow colors
+workflow_colors <- c(
+  "DIANN" = "#D55E00",
+  "WF_B"  = "#009E73",
+  "WF_C"  = "#0072B2"
+)
+
+# Clean sample names
+df_merged <- df_full %>%
+  mutate(
+    sample_clean = basename(sample),
+    sample_clean = str_replace(sample_clean, "^CARCEUS_", ""),
+    sample_clean = str_replace(sample_clean, "_1_\\d+$", ""),
+    sample_clean = factor(sample_clean, levels = unique(sample_clean))
+  )
+
+variables <- c("delta_RT_loess_real", "delta_IM_loess", "weighted_spectral_entropy", "hypergeometric_probability","intersection")
+
+plots <- list()
+
+for (var in variables) {
+
+  df_percentiles <- df_merged %>%
+    filter(!str_detect(workflow, "WF_A")) %>%
+    mutate(
+      workflow = case_when(
+        str_detect(workflow, "DIANN") ~ "DIANN",
+        str_detect(workflow, "WF_B") ~ "WF_B",
+        str_detect(workflow, "WF_C") ~ "WF_C"
+      ),
+      value = abs(.data[[var]])
+    ) %>%
+    filter(value < 500) %>%          # ⭐ AQUÍ SE FILTRA EL OUTLIER EN TODOS LOS PLOTS
+    group_by(sample_clean, workflow) %>%
+    summarise(
+      median = quantile(value, 0.50, na.rm = TRUE),
+      .groups = "drop"
+    )
+
+
+
+  p <- ggplot(df_percentiles, aes(
+    x = sample_clean,
+    y = median,
+    color = workflow,
+    group = workflow
+  )) +
+    geom_line(linewidth = 0.9, alpha = 0.9) +
+    geom_point(size = 1.8) +
+    scale_color_manual(values = workflow_colors) +
+    theme_minimal(base_size = 12) +
+    labs(
+      x = "Sample",
+      y = paste0("|", var, "|"),
+      title = paste("Median of", var, "per workflow"),
+      color = "Workflow"
+    ) +
+    theme(
+      axis.text.x = element_text(angle = 90, hjust = 1, size = 6),
+      plot.title = element_text(face = "bold")
+    )
+
+  plots[[var]] <- p
+}
+
+# Show plots
+plots[["delta_RT_loess_real"]]
+plots[["delta_IM_loess"]]
+plots[["weighted_spectral_entropy"]]
+plots[["hypergeometric_probability"]]
+
+ggsave("delta_RT_loess_real.png", plots[["delta_RT_loess_real"]], width = 8, height = 5, dpi = 300)
+ggsave("D:/delta_IM_loess.png", plots[["delta_IM_loess"]], width = 8, height = 5, dpi = 300)
+ggsave("D:/weighted_spectral_entropy.png", plots[["weighted_spectral_entropy"]], width = 8, height = 5, dpi = 300)
+ggsave("D:/hypergeometric_probability.png", plots[["hypergeometric_probability"]], width = 8, height = 5, dpi = 300)
+```
+
+```{r}
+
+pyroQ <- all_data %>% filter(str_detect(`Assigned Modifications`, "Gln->pyro-Glu") | 
+
+                str_detect(`Assigned Modifications`, "-17.0265")) 
+
+
+counting_pyroQ <- pyroQ %>%
+
+                 group_by(workflow) %>%
+
+                summarise( Total_PSMs = n(),Unique_peptides = n_distinct(Peptide))
+
+
+Normal_1A_2A_2B_1B <- all_data %>% 
+
+  filter(!str_detect(`Assigned Modifications`, "Gln->pyro-Glu") & 
+
+         !str_detect(`Assigned Modifications`, "-17.0265")) %>%
+
+  filter(group %in% c("1A", "2A", "2B", "1B", "Tryptic"))
+
+
+counting_1A_2A_2B_1B <- Normal_1A_2A_2B_1B %>%
+
+  group_by(workflow, group) %>%
+
+  summarise(
+
+    Total_PSMs = n(),
+
+    Unique_Peptides = n_distinct(Peptide),
+
+    .groups = 'drop'
+
+  )
+
+# 1. Datos normales
+df_norm_plot <- counting_1A_2A_2B_1B %>%
+  mutate(Category = paste(group)) %>%
+  select(workflow, Unique_Peptides, Category)
+
+# 2. Datos pyro-Glu
+df_pyro_plot <- counting_pyroQ %>%
+  mutate(Category = "pyro-Glu") %>%
+  rename(Unique_Peptides = Unique_peptides) %>%   # <- corregido
+  select(workflow, Unique_Peptides, Category)
+
+# 3. Unir
+df_final_plot <- bind_rows(df_norm_plot, df_pyro_plot) %>%
+  mutate(workflow_short = case_when(
+    str_detect(workflow, "DIANN") ~ "DIANN",
+    str_detect(workflow, "WF_A") ~ "WF_A",
+    str_detect(workflow, "WF_B") ~ "WF_B",
+    str_detect(workflow, "WF_C") ~ "WF_C (Tuned)",
+    TRUE ~ workflow
+  ))
+
+# 4. Generar el Gráfico
+ggplot(df_final_plot, aes(x = reorder(workflow_short, Unique_Peptides), y = Unique_Peptides, fill = workflow_short)) +
+  geom_bar(stat = "identity", color = "black", width = 0.7) +
+  geom_text(aes(label = Unique_Peptides), hjust = -0.1, size = 3) +
+  coord_flip() +
+  # El secreto: escalas independientes para que pyro-Glu se vea grande
+  facet_wrap(~Category, scales = "free_x", ncol = 2) + 
+  scale_fill_manual(values = c("#999999", "#E69F00", "#56B4E9", "#0072B2")) +
+  theme_minimal() +
+  labs(
+    title = "Comparative of the identificación (Unique peptides)",
+    x = NULL,
+    y = "Unique Peptides"
+  ) +
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold", size = 10),
+    panel.spacing = unit(1.5, "lines")
+  )
+
+# 1. Calculamos la diferencia y preparamos etiquetas para los recuadros
+df_diff_with_context <- df_final_plot %>%
+  group_by(Category) %>%
+  mutate(
+    Baseline_Value = Unique_Peptides[workflow_short == "WF_A"],
+    Extra_Peptides = Unique_Peptides - Baseline_Value,
+    # Creamos una etiqueta nueva para el facet que incluya el total de WF_A
+    Category_Label = paste0(Category, " (WF_A Baseline: ", Baseline_Value, ")")
+  ) %>%
+  filter(workflow_short != "WF_A") # WF_A es nuestra referencia
+
+# 2. Gráfico de Identificaciones Extra con Contexto
+ggplot(df_diff_with_context, aes(x = reorder(workflow_short, Extra_Peptides), y = Extra_Peptides, fill = workflow_short)) +
+  geom_bar(stat = "identity", color = "black", width = 0.6) +
+  # Añadimos la etiqueta de texto con el número extra
+  geom_text(aes(label = paste0("+", Extra_Peptides)), 
+            hjust = -0.2, size = 3.5, fontface = "bold") +
+  coord_flip() +
+  # Usamos la nueva etiqueta 'Category_Label' para los facets
+  facet_wrap(~Category_Label, scales = "free_x", ncol = 2) + 
+  scale_fill_manual(values = c("DIANN" = "#999999", "WF_B" = "#56B4E9", "WF_C (Tuned)" = "#0072B2")) +
+  # Expandimos el eje para que el texto no se corte
+  scale_y_continuous(expand = expansion(mult = c(0, 0.3))) +
+  theme_minimal() +
+  labs(
+    title = "Improvement in Peptide Identification",
+    subtitle = "Additional unique peptides identified compared to WF_A baseline",
+    x = NULL,
+    y = "Additional Peptides Found"
+  ) +
+  theme(
+    legend.position = "none", 
+    strip.text = element_text(face = "bold", size = 9, color = "black"),
+    panel.spacing = unit(1, "lines")
+  )
+# Guardar el gráfico de identificaciones extra en D:/
+ggsave(
+  filename = "D:/identification_unique_peptides.png",
+  plot = last_plot(),   # o sustituye por el nombre del objeto si lo guardaste como p
+  width = 12,
+  height = 8,
+  dpi = 300
+)
+
+library(dplyr)
+library(tidyr)
+library(ComplexUpset)
+library(UpSetR)
+
+library(UpSetR)
+library(dplyr)
+library(tidyr)
+
+library(UpSetR)
+library(ggplot2)
+
+generar_upset_final <- function(datos, title_eng, filename_eng) {
+  
+  # 1. Preparamos la matriz de Unique Peptides
+  df_matriz <- datos %>%
+    dplyr::select(Peptide, workflow) %>%
+    dplyr::distinct() %>% 
+    dplyr::mutate(workflow = dplyr::case_when(
+      stringr::str_detect(workflow, "DIANN") ~ "DIANN",
+      stringr::str_detect(workflow, "WF_A") ~ "WF_A",
+      stringr::str_detect(workflow, "WF_B") ~ "WF_B",
+      stringr::str_detect(workflow, "WF_C") ~ "WF_C_Tuned",
+      TRUE ~ workflow
+    )) %>%
+    dplyr::mutate(value = 1) %>%
+    tidyr::pivot_wider(names_from = workflow, values_from = value, values_fill = 0) %>%
+    as.data.frame()
+
+  columnas_wf <- intersect(c("DIANN", "WF_A", "WF_B", "WF_C_Tuned"), colnames(df_matriz))
+
+  # 2. Generar el UpSet
+  p <- UpSetR::upset(
+    df_matriz, 
+    sets = columnas_wf, 
+    order.by = "freq", 
+    main.bar.color = "#0072B2",
+    matrix.dot.alpha = 0.5, 
+    text.scale = 1.2,
+    set_size.show = TRUE,
+    mb.ratio = c(0.6, 0.4)
+  )
+
+  # 3. Guardar como PNG en D:/
+  ggsave(
+    filename = paste0("D:/UpSet_", filename_eng, ".png"),
+    plot = p,
+    width = 10,
+    height = 7,
+    dpi = 300
+  )
+
+  return(p)
+}
+
+# --- EJECUCIÓN ---
+
+# pyro-Glu
+generar_upset_final(pyroQ, 
+                    title_eng = "Unique Peptides — pyro-Glu",
+                    filename_eng = "pyroGlu")
+
+# 1A
+generar_upset_final(Normal_1A_2A_2B_1B %>% filter(group == "1A"),
+                    title_eng = "Unique Peptides — Group 1A",
+                    filename_eng = "Group1A")
+
+# 1B
+generar_upset_final(Normal_1A_2A_2B_1B %>% filter(group == "1B"),
+                    title_eng = "Unique Peptides — Group 1B",
+                    filename_eng = "Group1B")
+
+# 2A
+generar_upset_final(Normal_1A_2A_2B_1B %>% filter(group == "2A"),
+                    title_eng = "Unique Peptides — Group 2A",
+                    filename_eng = "Group2A")
+
+# 2B
+generar_upset_final(Normal_1A_2A_2B_1B %>% filter(group == "2B"),
+                    title_eng = "Unique Peptides — Group 2B",
+                    filename_eng = "Group2B")
+
+
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(scales)
+
+
+library(dplyr)
+library(tidyr)
+library(stringr)
+library(ggplot2)
+library(ComplexUpset)
+library(UpSetR)
+library(ggridges)
+library(scales)
+
+
+library(dplyr)
+library(purrr)
+
+library(dplyr)
+library(purrr)
+library(tidyr)
+
+library(dplyr)
+library(purrr)
+library(tidyr)
+
+
+
+library(dplyr)
+library(stringr)
+library(ggplot2)
+library(ggridges)
+library(tidyr)
+library(purrr)
+
+############################################################
+# NORMALIZAR WORKFLOWS
+############################################################
+all_data2 <- all_data %>%
+  mutate(
+    workflow_clean = case_when(
+      str_detect(workflow, "DIANN") ~ "DIANN",
+      str_detect(workflow, "WF_A") ~ "WF_A",
+      str_detect(workflow, "WF_B") ~ "WF_B",
+      str_detect(workflow, "WF_C") ~ "WF_C_Tuned",
+      TRUE ~ workflow
+    ),
+    Category = group   # ← AQUÍ está lo que faltaba
+  )
+all_data2 <- all_data2 %>%
+  mutate(
+    Category = case_when(
+      str_detect(`Assigned Modifications`, "Gln->pyro-Glu|-17.0265") ~ "pyro-Glu",
+      TRUE ~ Category
+    )
+  )
+
+resultados <- list()   # <- aquí guardaremos TODO
+
+
+############################################################
+# LOOP 1 — WF_C vs TODOS (Gain/Lost/Consensus global)
+############################################################
+
+df_comp_list_global <- list()
+plots_COS_global <- list()
+
+for (g in unique(all_data2$Category)) {
+
+  df_grupo <- all_data2 %>% filter(Category == g)
+  if (nrow(df_grupo) == 0) next
+
+  pep_wfc <- df_grupo %>%
+    group_by(Peptide) %>%
+    filter(any(workflow_clean == "WF_C_Tuned") & n_distinct(workflow_clean) == 1) %>%
+    pull(Peptide) %>% unique()
+
+  pep_consenso <- df_grupo %>%
+    group_by(Peptide) %>%
+    filter(n_distinct(workflow_clean) == 4) %>%
+    pull(Peptide) %>% unique()
+
+  pep_perdidos <- df_grupo %>%
+    group_by(Peptide) %>%
+    filter(!any(workflow_clean == "WF_C_Tuned")) %>%
+    pull(Peptide) %>% unique()
+
+  df_comp <- df_grupo %>%
+    mutate(Group_comp = case_when(
+      Peptide %in% pep_consenso & workflow_clean == "WF_C_Tuned" ~ "Consensus",
+      Peptide %in% pep_wfc & workflow_clean == "WF_C_Tuned" ~ "Gain",
+      Peptide %in% pep_perdidos & workflow_clean != "WF_C_Tuned" ~ "Lost",
+      TRUE ~ NA
+    )) %>%
+    filter(!is.na(Group_comp)) %>%
+    filter(!is.na(Probability))
+
+  df_comp_list_global[[g]] <- df_comp
+
+  # Plot COS global
+  p_cos_global <- ggplot(df_comp, aes(x = SpectralSim, y = Group_comp, fill = Group_comp)) +
+    geom_density_ridges(alpha = 0.7, scale = 0.9) +
+    theme_ridges() +
+    labs(title = paste("COS Density —", g, "— WF_C vs ALL"),
+         x = "Spectral Similarity (COS)", y = "") +
+    scale_fill_manual(values = c(
+      "Consensus" = "#2c7bb6",
+      "Gain" = "#abd9e9",
+      "Lost" = "#d7191c"
+    )) +
+    theme(legend.position = "none")
+
+  plots_COS_global[[g]] <- p_cos_global
+}
+
+df_comp_all_global <- bind_rows(df_comp_list_global)
+
+############################################################
+# TABLA RESUMEN GLOBAL
+############################################################
+
+tabla_resumen_global <- df_comp_all_global %>%
+  group_by(Group_comp) %>%
+  summarise(
+    n_PSMs = n(),
+    n_unique_peptides = n_distinct(Peptide),
+    .groups = "drop"
+  ) %>%
+  mutate(Workflow = "WF_C_vs_ALL") %>%
+  select(Workflow, everything())
+
+############################################################
+# FEATURES PARA WF_C vs ALL (GLOBAL)
+############################################################
+
+# MERGE con df_full
+df_full <- df_full %>%
+  mutate(SpecId_clean = str_replace(SpecId, "_\\d+$", ""))
+
+df_merged_global <- df_comp_all_global %>%
+  left_join(df_full, by = c("Spectrum" = "SpecId_clean",
+                            "workflow" = "workflow"))
+
+# Seleccionar columnas numéricas
+numeric_cols_global <- df_merged_global %>%
+  select(where(is.numeric)) %>%
+  colnames()
+
+quant_fun <- function(x) {
+  tibble(
+    p25 = quantile(x, 0.25, na.rm = TRUE),
+    p95 = quantile(x, 0.95, na.rm = TRUE),
+    median = median(x, na.rm = TRUE)
+  )
+}
+
+tabla_features_global <- df_merged_global %>%
+  group_by(Category, Group_comp) %>%
+  reframe(
+    n_PSMs = n(),
+    bind_rows(
+      lapply(numeric_cols_global, function(col) {
+        out <- quant_fun(cur_data()[[col]])
+        out$feature <- col
+        out
+      })
+    ),
+    .groups = "drop"
+  ) %>%
+  relocate(feature, .after = Group_comp)
+
+# Ranking Gain vs Lost global
+ranking_gain_lost_global <- tabla_features_global %>%
+  filter(Group_comp %in% c("Gain", "Lost")) %>%
+  select(Category, Group_comp, feature, median) %>%
+  pivot_wider(
+    names_from = Group_comp,
+    values_from = median
+  ) %>%
+  mutate(diff = abs(Gain - Lost)) %>%
+  arrange(desc(diff))
+
+# Plot de features global
+features_plot <- c(
+  "delta_RT_loess",
+  "delta_IM_loess",
+  "weighted_spectral_entropy",
+  "matched_ion_num",
+  "hypergeometric_probability",
+  "delta_hyperscore"
+)
+
+df_plot_global <- tabla_features_global %>%
+  filter(feature %in% features_plot)
+
+p_features_global <- ggplot(df_plot_global, aes(x = Category, y = median, fill = Group_comp)) +
+  geom_col(position = "dodge") +
+  facet_wrap(~ feature, scales = "free_y") +
+  theme_minimal(base_size = 13) +
+  labs(
+    title = "Spectral, MSFragger and RT/IM Features — WF_C vs ALL",
+    x = "Category",
+    y = "Median value",
+    fill = "Group"
+  ) +
+  scale_fill_manual(values = c(
+    "Consensus" = "#2c7bb6",
+    "Gain" = "#abd9e9",
+    "Lost" = "#d7191c"
+  )) +
+  theme(
+    plot.title = element_text(face = "bold", size = 15),
+    strip.text = element_text(face = "bold")
+  )
+
+############################################################
+# GUARDAR TODO EN resultados$GLOBAL
+############################################################
+
+resultados$GLOBAL <- list(
+  df_comp_all = df_comp_all_global,
+  tabla_resumen = tabla_resumen_global,
+  tabla_features = tabla_features_global,
+  ranking_gain_lost = ranking_gain_lost_global,
+  plots_COS = plots_COS_global,
+  plot_features = p_features_global
+)
+
+
+############################################################
+# LOOP 2 — WF_C vs WF_A/B/DIANN (por parejas)
+############################################################
+
+workflows_compare <- c("WF_A", "WF_B", "DIANN")
+
+for (wf in workflows_compare) {
+
+  df_comp_list <- list()
+  plots_COS <- list()
+
+  for (g in unique(all_data2$Category)) {
+
+    df_grupo <- all_data2 %>% filter(Category == g)
+    if (nrow(df_grupo) == 0) next
+
+    pep_C <- df_grupo %>% filter(workflow_clean == "WF_C_Tuned") %>% pull(Peptide) %>% unique()
+    pep_X <- df_grupo %>% filter(workflow_clean == wf) %>% pull(Peptide) %>% unique()
+
+    pep_consenso <- intersect(pep_C, pep_X)
+    pep_gain     <- setdiff(pep_C, pep_X)
+    pep_lost     <- setdiff(pep_X, pep_C)
+
+    df_comp <- df_grupo %>%
+      mutate(Group_comp = case_when(
+        Peptide %in% pep_consenso & workflow_clean == "WF_C_Tuned" ~ "Consensus",
+        Peptide %in% pep_gain     & workflow_clean == "WF_C_Tuned" ~ "Gain",
+        Peptide %in% pep_lost     & workflow_clean == wf          ~ "Lost",
+        TRUE ~ NA
+      )) %>%
+      filter(!is.na(Group_comp)) %>%
+      filter(!is.na(Probability))
+
+    df_comp_list[[g]] <- df_comp
+
+    # Plot COS por pareja
+    p_cos <- ggplot(df_comp, aes(x = SpectralSim, y = Group_comp, fill = Group_comp)) +
+      geom_density_ridges(alpha = 0.7, scale = 0.9) +
+      theme_ridges() +
+      labs(title = paste("COS Density —", g, "— WF_C vs", wf),
+           x = "Spectral Similarity (COS)", y = "") +
+      scale_fill_manual(values = c(
+        "Consensus" = "#2c7bb6",
+        "Gain" = "#abd9e9",
+        "Lost" = "#d7191c"
+      )) +
+      theme(legend.position = "none")
+
+    plots_COS[[g]] <- p_cos
+  }
+
+  df_comp_all <- bind_rows(df_comp_list)
+
+  ############################################################
+  # TABLA RESUMEN POR PAREJA
+  ############################################################
+
+  tabla_resumen <- df_comp_all_global %>%
+  group_by(Group_comp) %>%
+  summarise(
+    n_PSMs = n(),
+    n_unique_peptides = n_distinct(Peptide),
+    COS_p25 = quantile(SpectralSim, 0.25, na.rm = TRUE),
+    COS_median = median(SpectralSim, na.rm = TRUE),
+    COS_p95 = quantile(SpectralSim, 0.95, na.rm = TRUE),
+    COS_max = max(SpectralSim, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+    mutate(Workflow = paste("WF_C_vs", wf)) %>%
+    select(Workflow, everything())
+
+
+  ############################################################
+  # MERGE con df_full
+  ############################################################
+
+  df_full <- df_full %>%
+    mutate(SpecId_clean = str_replace(SpecId, "_\\d+$", ""))
+
+  df_merged <- df_comp_all %>%
+    left_join(df_full, by = c("Spectrum" = "SpecId_clean",
+                              "workflow" = "workflow"))
+
+
+  ############################################################
+  # TABLA DE FEATURES
+  ############################################################
+
+  numeric_cols <- df_merged %>%
+    select(where(is.numeric)) %>%
+    colnames()
+
+  quant_fun <- function(x) {
+    tibble(
+      p25 = quantile(x, 0.25, na.rm = TRUE),
+      p95 = quantile(x, 0.95, na.rm = TRUE),
+      median = median(x, na.rm = TRUE)
+    )
+  }
+
+  tabla_features <- df_merged %>%
+    group_by(Category, Group_comp) %>%
+    reframe(
+      n_PSMs = n(),
+      bind_rows(
+        lapply(numeric_cols, function(col) {
+          out <- quant_fun(cur_data()[[col]])
+          out$feature <- col
+          out
+        })
+      ),
+      .groups = "drop"
+    ) %>%
+    relocate(feature, .after = Group_comp)
+
+
+  ############################################################
+  # RANKING GAIN vs LOST
+  ############################################################
+
+  ranking_gain_lost <- tabla_features %>%
+    filter(Group_comp %in% c("Gain", "Lost")) %>%
+    select(Category, Group_comp, feature, median) %>%
+    pivot_wider(
+      names_from = Group_comp,
+      values_from = median
+    ) %>%
+    mutate(diff = abs(Gain - Lost)) %>%
+    arrange(desc(diff))
+
+
+  ############################################################
+  # PLOT DE FEATURES
+  ############################################################
+
+  features_plot <- c(
+    "delta_RT_loess",
+    "delta_IM_loess",
+    "weighted_spectral_entropy",
+    "matched_ion_num",
+    "hypergeometric_probability",
+    "delta_hyperscore"
+  )
+
+  df_plot <- tabla_features %>%
+    filter(feature %in% features_plot)
+
+  p_features <- ggplot(df_plot, aes(x = Category, y = median, fill = Group_comp)) +
+    geom_col(position = "dodge") +
+    facet_wrap(~ feature, scales = "free_y") +
+    theme_minimal(base_size = 13) +
+    labs(
+      title = paste("Spectral, MSFragger and RT/IM Features — WF_C vs", wf),
+      x = "Category",
+      y = "Median value",
+      fill = "Group"
+    ) +
+    scale_fill_manual(values = c(
+      "Consensus" = "#2c7bb6",
+      "Gain" = "#abd9e9",
+      "Lost" = "#d7191c"
+    )) +
+    theme(
+      plot.title = element_text(face = "bold", size = 15),
+      strip.text = element_text(face = "bold")
+    )
+
+
+  ############################################################
+  # GUARDAR TODO EN resultados[[wf]]
+  ############################################################
+
+  resultados[[wf]] <- list(
+    df_comp_all = df_comp_all,
+    df_merged = df_merged,
+    tabla_features = tabla_features,
+    ranking_gain_lost = ranking_gain_lost,
+    tabla_resumen = tabla_resumen,
+    plots_COS = plots_COS,
+    plot_features = p_features
+  )
+}
+
+
+############################################################
+# ACCESO A RESULTADOS
+############################################################
+
+# WF_C vs TODOS
+resultados$GLOBAL$tabla_resumen
+resultados$GLOBAL$plots_COS
+resultados$GLOBAL$plot_features
+resultados$GLOBAL$tabla_features
+
+# WF_C vs WF_A
+resultados$WF_A$tabla_resumen
+resultados$WF_A$plots_COS
+resultados$WF_A$plot_features
+resultados$WF_A$tabla_features
+
+# WF_C vs WF_B
+resultados$WF_B$tabla_resumen
+resultados$WF_B$plots_COS
+resultados$WF_B$plot_features
+resultados$WF_B$tabla_features
+
+
+# WF_C vs DIANN
+resultados$DIANN$tabla_resumen
+resultados$DIANN$plots_COS
+resultados$DIANN$plot_features
+resultados$DIANN$tabla_features
+
+
+```
+
+```{r}
+
+df_fdr <- df_full %>%
+  filter(type != "Decoy")
+df_fdr <- df_fdr %>%
+  mutate(
+    protein_clean = str_remove(proteinIds, ";$")
+  )
+
+df_fdr <- df_fdr %>%
+  mutate(
+    peptide_clean = sequence %>%
+      str_remove_all("\\[[^\\]]+\\]") %>%   # quita [15.99], [42.01], etc
+      str_remove("^n") %>%                  # quita 'n' inicial
+      str_remove("^n\\[[0-9\\.]+\\]") %>%   # quita 'n[42.0106]' si aparece
+      str_remove("^Q-17\\.0265")            # quita Q[-17.0265] si aparece
+  )
+
+df_fdr <- df_fdr %>%
+  
+  mutate(
+    
+    pyroGlu = str_detect(
+      peptide,
+      "Gln->pyro-Glu"
+    ) |
+    
+    str_detect(
+      peptide,
+      "-17\\.0265"
+    )
+  )
+
+df_export <- df_fdr %>%
+  
+  transmute(
+    
+    pyroGlu=pyroGlu,
+    
+    run = SpecId,
+    
+    peptide = peptide_clean,
+    
+    mod_peptide = sequence,
+    
+    charge = Charge,
+    
+    q_value = `q-value`,
+    
+    PEP = posterior_error_prob,
+    
+    protein = protein_clean,
+    
+    score = score,
+    
+    group = group,
+    
+    workflow = workflow
+  )
+
+library(dplyr)
+library(stringr)
+
+# Crear carpeta de salida
+dir.create("FDRBench_exports", showWarnings = FALSE)
+
+# -----------------------------
+# EXPORTS NORMALES (1A/1B/2A/2B/Tryptic)
+# -----------------------------
+
+groups <- c("1A", "1B", "2A", "2B", "Tryptic")
+
+workflows <- unique(df_export$workflow)
+
+for (wf in workflows) {
+  
+  for (g in groups) {
+    
+    df_tmp <- df_export %>%
+      
+      filter(
+        workflow == wf,
+        group == g,
+        pyroGlu == FALSE
+      ) %>%
+      
+      arrange(q_value,desc(score))%>%
+      
+      select(
+        run,
+        peptide,
+        mod_peptide,
+        charge,
+        q_value,
+        PEP,
+        protein,
+        score
+      )
+    
+    if (nrow(df_tmp) == 0) next
+    
+    wf_clean <- str_replace_all(wf, "[^A-Za-z0-9]", "_")
+    
+    out_name <- paste0(
+      "FDRBench_exports/",
+      wf_clean,
+      "_",
+      g,
+      ".tsv"
+    )
+    
+    write.table(
+      df_tmp,
+      file = out_name,
+      sep = "\t",
+      quote = FALSE,
+      row.names = FALSE
+    )
+    
+    cat("Exported:", out_name, "\n")
+  }
+}
+
+# -----------------------------
+# EXPORTS PYROGLU
+# -----------------------------
+
+for (wf in workflows) {
+  
+  df_pyro <- df_export %>%
+    
+    filter(
+      workflow == wf,
+      pyroGlu == TRUE
+    ) %>%
+    
+    arrange(q_value,desc(score)) %>%
+    
+    select(
+      run,
+      peptide,
+      mod_peptide,
+      charge,
+      q_value,
+      PEP,
+      protein,
+      score
+    )
+  
+  if (nrow(df_pyro) == 0) next
+  
+  wf_clean <- str_replace_all(wf, "[^A-Za-z0-9]", "_")
+  
+  out_name <- paste0(
+    "FDRBench_exports/",
+    wf_clean,
+    "_PyroGlu.tsv"
+  )
+  
+  write.table(
+    df_pyro,
+    file = out_name,
+    sep = "\t",
+    quote = FALSE,
+    row.names = FALSE
+  )
+  
+  cat("Exported:", out_name, "\n")
+}
+
+
+
+```
+
+
+
+
+
+
+
+```{r}
+# Carpeta con resultados FDPBench
+base_path <- "C:/Users/Adrian/Desktop/FDR_bench_II/FDP_results"
+
+# Buscar todos los csv
+files <- list.files(
+  base_path,
+  pattern = "fdp_peptide\\.csv$",
+  full.names = TRUE
+)
+
+all_fdp <- list()
+
+for(f in files){
+
+  # Leer csv
+  df <- read.csv(f)
+
+  # Nombre archivo
+  fname <- basename(f)
+
+  # Extraer workflow
+  workflow <- workflow <- case_when(
+  str_detect(fname, "WF_A") ~ "WF_A",
+  str_detect(fname, "WF_B") ~ "WF_B",
+  str_detect(fname, "WF_C") ~ "WF_C",
+  str_detect(fname, "DIANN") ~ "DIANN",
+  TRUE ~ "Unknown"
+)
+
+  # Extraer grupo
+  group <- str_extract(
+    fname,
+    "(1A|1B|2A|2B|PyroGlu|Tryptic)"
+  )
+
+  # Añadir metadata
+  df <- df %>%
+    mutate(
+      workflow = workflow,
+      group = group
+    )
+
+  all_fdp[[fname]] <- df
+}
+
+# Combinar
+df_plot <- bind_rows(all_fdp)
+
+# Plot
+ggplot(
+  df_plot,
+  aes(
+    x = q_value * 100,
+    y = lower_bound_fdp * 100,
+    color = workflow
+  )
+) +
+
+  geom_line(size = 1) +
+
+  facet_wrap(~group) +
+  
+  coord_cartesian(xlim = c(0,5), ylim=c(0,5)) +
+
+  geom_abline(
+    slope = 1,
+    intercept = 0,
+    linetype = "dashed"
+  ) +
+
+  labs(
+    x = "FDR threshold (%)",
+    y = "Estimated FDP (%)",
+    title = "FDR calibration across workflows"
+  ) +
+
+  theme_bw(base_size = 14)
+
+
+library(tidyverse)
+
+# Solo workflows que quieres comparar
+wfC_1pct <- df_plot %>%
+  filter(workflow == "WF_C") %>%
+  group_by(group) %>%
+  slice(which.min(abs(q_value - 0.01))) %>%
+  ungroup() %>%
+  mutate(
+    lower_percent = lower_bound_fdp * 100,
+    upper_percent = combined_fdp * 100
+  )
+
+
+ggplot(df_plot) +
+
+  # LOWER
+  geom_line(
+    aes(
+      x = q_value * 100,
+      y = lower_bound_fdp * 100,
+      color = workflow
+    ),
+    size = 1.2
+  ) +
+
+  # UPPER
+  geom_line(
+    aes(
+      x = q_value * 100,
+      y = combined_fdp * 100,
+      color = workflow
+    ),
+    linetype = "dashed",
+    size = 1.2
+  ) +
+
+  facet_wrap(~group) +
+
+  coord_cartesian(
+    xlim = c(0,5),
+    ylim = c(0,5)
+  ) +
+
+  geom_abline(
+    slope = 1,
+    intercept = 0,
+    linetype = "dotted"
+  ) +
+
+  labs(
+    title = "FDR calibration across workflows",
+    subtitle = "Solid = Lower bound | Dashed = Upper bound",
+    x = "FDR threshold (%)",
+    y = "Estimated FDP (%)",
+    color = "Workflow"
+  ) +
+
+  theme_bw(base_size = 14)
+
+# Solo workflows que quieres comparar
+wfC_1pct <- df_plot %>%
+  
+  filter(workflow == "WF_C") %>%
+  
+  group_by(group) %>%
+  
+  slice(which.min(abs(q_value - 0.01))) %>%
+  
+  ungroup() %>%
+  
+  mutate(
+    lower_percent = lower_bound_fdp * 100,
+    upper_percent = combined_fdp * 100
+  )
+
+
+ggplot(
+  
+  df_plot %>%
+    filter(workflow == "WF_C")
+  
+) +
+
+  # LOWER
+  geom_line(
+    aes(
+      x = q_value * 100,
+      y = lower_bound_fdp * 100
+    ),
+    color = "#00BFC4",
+    size = 1.2
+  ) +
+
+  # UPPER
+  geom_line(
+    aes(
+      x = q_value * 100,
+      y = combined_fdp * 100
+    ),
+    color = "#F8766D",
+    linetype = "dashed",
+    size = 1.2
+  ) +
+
+  # LÍNEA IDEAL
+  geom_abline(
+    slope = 1,
+    intercept = 0,
+    linetype = "dotted"
+  ) +
+
+  # LÍNEA VERTICAL 1%
+  geom_vline(
+    xintercept = 1,
+    linetype = "dashed",
+    color = "black"
+  ) +
+
+  # TEXTO
+  geom_text(
+    
+    data = wfC_1pct,
+    
+    aes(
+      x = 1.2,
+      y = 4.5,
+      label = paste0(
+        "Combined: ",
+        round(upper_percent, 2), "%\n",
+        "Lower bound: ",
+        round(lower_percent, 2), "%"
+      )
+    ),
+    
+    hjust = 0,
+    size = 4
+    
+  ) +
+
+  facet_wrap(~group) +
+
+  coord_cartesian(
+    xlim = c(0,5),
+    ylim = c(0,5)
+  ) +
+
+  labs(
+    title = "WF_C FDR calibration",
+    subtitle = "Solid = Lower bound | Dashed = Combined FDP",
+    x = "FDR threshold (%)",
+    y = "Estimated FDP (%)"
+  ) +
+
+  theme_bw(base_size = 14)
+```
+
+
+
+
+
+
+```{r}
+library(tidyverse)
+
+# =====================================================
+# 1. CLASIFICAR PSMs
+# =====================================================
+
+df_class <- all_data %>%
+
+  mutate(
+
+    class = case_when(
+
+      # Decoys clásicos
+      Is.Decoy == TRUE &
+        !str_detect(Protein, "p_target") ~ "Decoy",
+
+      # Decoys de entrapment
+      Is.Decoy == TRUE &
+        str_detect(Protein, "p_target") ~ "Entrapment_Decoy",
+
+      # Entrapments
+      str_detect(Protein, "p_target") ~ "Entrapment",
+
+      # Targets normales
+      TRUE ~ "Target"
+    )
+
+  )
+
+# =====================================================
+# 2. FILTRAR AL 1% FDR
+# =====================================================
+
+df_1pct <- df_class %>%
+  filter(Qvalue <= 0.01)
+
+# =====================================================
+# 3. TABLA DE PORCENTAJES POR WORKFLOW
+# =====================================================
+
+table_class <- df_1pct %>%
+
+  count(workflow, class) %>%
+
+  group_by(workflow) %>%
+
+  mutate(
+    percent = 100 * n / sum(n)
+  )
+
+print(table_class)
+
+# =====================================================
+# 4. BARPLOT DE PORCENTAJES
+# =====================================================
+
+ggplot(
+  table_class,
+  aes(
+    x = workflow,
+    y = percent,
+    fill = class
+  )
+) +
+
+  geom_bar(
+    stat = "identity",
+    position = "fill"
+  ) +
+
+  scale_y_continuous(labels = scales::percent_format()) +
+
+  theme_bw(base_size = 14) +
+
+  labs(
+    title = "Composition of accepted identifications",
+    subtitle = "1% FDR",
+    x = "Workflow",
+    y = "Fraction of identifications"
+  )
+
+# =====================================================
+# 5. DENSITY PLOTS DE FEATURES
+# =====================================================
+
+features <- c(
+  "SpectralSim",
+  "Probability",
+  "Hyperscore"
+)
+
+for(feat in features){
+
+  p <- ggplot(
+    df_1pct,
+    aes_string(
+      x = feat,
+      fill = "class"
+    )
+  ) +
+
+    geom_density(alpha = 0.4) +
+
+    facet_grid(
+      group ~ workflow,
+      scales = "free"
+    ) +
+
+    theme_bw(base_size = 13) +
+
+    labs(
+      title = paste(feat, "distribution"),
+      subtitle = "1% FDR",
+      x = feat,
+      y = "Density"
+    )
+
+  print(p)
+}
+
+# =====================================================
+# 6. VIOLIN PLOT COS
+# =====================================================
+
+ggplot(
+  df_1pct,
+  aes(
+    x = class,
+    y = SpectralSim,
+    fill = class
+  )
+) +
+
+  geom_violin(
+    trim = FALSE,
+    alpha = 0.5
+  ) +
+
+  geom_boxplot(
+    width = 0.1,
+    outlier.shape = NA
+  ) +
+
+  facet_grid(
+    group ~ workflow
+  ) +
+
+  theme_bw(base_size = 13) +
+
+  labs(
+    title = "Spectral similarity across classes",
+    subtitle = "1% FDR",
+    x = "",
+    y = "Spectral Similarity (COS)"
+  )
+
+ibrary(tidyverse)
+
+# =====================================================
+# 1. CLASIFICAR PSMs
+# =====================================================
+
+df_class <- df_full %>%
+
+  mutate(
+
+    class = case_when(
+
+      # Decoys clásicos
+      type == "Decoy" &
+        !str_detect(Proteins, "p_target") ~ "Decoy",
+
+      # Decoys de entrapment
+      type == "Decoy" &
+        str_detect(Proteins, "p_target") ~ "Entrapment_Decoy",
+
+      # Entrapments
+      str_detect(Proteins, "p_target") ~ "Entrapment",
+
+      # Targets normales
+      TRUE ~ "Target"
+    )
+
+  )
+
+# =====================================================
+# 2. FDR thresholds
+# =====================================================
+
+fdr_thresholds <- c(
+  0.01,
+  0.02,
+  0.03,
+  0.04,
+  0.05
+)
+
+# =====================================================
+# 3. CALCULAR COMPOSICIÓN
+# =====================================================
+
+all_tables <- list()
+
+for(fdr in fdr_thresholds){
+
+  df_sub <- df_class %>%
+    filter(q.value <= fdr)
+
+  tab <- df_sub %>%
+
+    count(workflow, class) %>%
+
+    group_by(workflow) %>%
+
+    mutate(
+      percent = 100 * n / sum(n),
+      FDR = paste0(fdr * 100, "%")
+    )
+
+  all_tables[[as.character(fdr)]] <- tab
+}
+
+# Combinar
+table_fdr <- bind_rows(all_tables)
+
+# =====================================================
+# 4. PLOT
+# =====================================================
+
+ggplot(
+  table_fdr,
+  aes(
+    x = workflow,
+    y = percent,
+    fill = class
+  )
+) +
+
+  geom_bar(
+    stat = "identity",
+    position = "fill"
+  ) +
+
+  facet_wrap(~FDR) +
+
+  scale_y_continuous(
+    labels = scales::percent_format()
+  ) +
+
+  theme_bw(base_size = 14) +
+
+  labs(
+    title = "Composition across FDR thresholds",
+    x = "Workflow",
+    y = "Fraction of identifications"
+  )
+
+
+table_fdr %>%
+
+  select(
+    FDR,
+    workflow,
+    class,
+    n,
+    percent
+  ) %>%
+
+  arrange(
+    FDR,
+    workflow,
+    desc(percent)
+  ) %>%
+
+  print(n = 100)
+
+
+```
+
+```{r}
+
+# =====================================================
+# PREPARACIÓN DE DATOS: AÑADIR PyroGlu Y UNIR TODO
+# =====================================================
+
+# Añadir etiqueta de grupo a PyroGlu
+pyroQ$group <- "PyroGlu"
+
+# Unir PyroGlu con el resto de grupos
+all_data <- bind_rows(pyroQ, Normal_1A_2A_2B_1B)
+
+# =====================================================
+# LISTA DE WORKFLOWS Y GRUPOS
+# =====================================================
+
+workflows_objetivo <- c("WF_B", "WF_C_Tuned", "DIANN")
+grupos_grandes <- c("PyroGlu", "1A", "1B", "2A", "2B", "Tryptic")
+
+# =====================================================
+# LOOP GENERAL PARA CREAR EL DATAFRAME GLOBAL
+# =====================================================
+
+resultados_globales <- data.frame()
+
+for (g in grupos_grandes) {
+  
+  df_grupo <- all_data %>% filter(group == g)
+  if(nrow(df_grupo) == 0) next
+  
+  for (wf in workflows_objetivo) {
+    
+    # --- DEFINICIONES CORRECTAS ---
+    
+    pep_consenso <- df_grupo %>%
+      group_by(Peptide) %>%
+      filter(any(workflow_clean == "WF_A") &
+             any(workflow_clean == wf)) %>%
+      pull(Peptide) %>% unique()
+    
+    pep_gain <- df_grupo %>%
+      group_by(Peptide) %>%
+      filter(any(workflow_clean == wf) &
+             !any(workflow_clean == "WF_A")) %>%
+      pull(Peptide) %>% unique()
+    
+    pep_lost <- df_grupo %>%
+      group_by(Peptide) %>%
+      filter(any(workflow_clean == "WF_A") &
+             !any(workflow_clean == wf)) %>%
+      pull(Peptide) %>% unique()
+    
+    # --- TABLA COMPARATIVA ---
+    
+    df_comp <- df_grupo %>%
+      mutate(Group_comp = case_when(
+        Peptide %in% pep_consenso & workflow_clean == wf ~ "Consensus",
+        Peptide %in% pep_gain     & workflow_clean == wf ~ "Gain",
+        Peptide %in% pep_lost     & workflow_clean == "WF_A" ~ "Lost",
+        TRUE ~ "Otros"
+      )) %>%
+      filter(Group_comp %in% c("Consensus", "Gain", "Lost"))
+    
+    # --- SUMMARY TABLE ---
+    
+    summary_table <- df_comp %>%
+      mutate(class = case_when(
+        Is.Decoy == TRUE & str_detect(Protein, "p_target") ~ "Entrapment_Decoy",
+        Is.Decoy == TRUE ~ "Decoy",
+        str_detect(Protein, "p_target") ~ "Entrapment",
+        TRUE ~ "Target"
+      )) %>%
+      group_by(Group_comp) %>%
+      summarise(
+        n_PSMs = n(),
+        n_unique_peptides = n_distinct(Peptide),
+        percent_decoy = 100 * mean(class == "Decoy"),
+        percent_entrapment = 100 * mean(class == "Entrapment")
+      ) %>%
+      mutate(
+        workflow = wf,
+        grupo = g
+      )
+    
+    resultados_globales <- bind_rows(resultados_globales, summary_table)
+  }
+}
+
+# =====================================================
+# PLOT FINAL: ENTRAPMENT POR WORKFLOW Y GRUPO
+# =====================================================
+
+library(ggplot2)
+
+ggplot(resultados_globales, 
+       aes(x = workflow, 
+           y = percent_entrapment, 
+           fill = Group_comp)) +
+  
+  geom_col(position = position_dodge(width = 0.9)) +
+  
+  # === ETIQUETAS ENCIMA DE CADA BARRA ===
+  geom_text(aes(label = sprintf("%.1f%%", percent_entrapment)),
+            position = position_dodge(width = 0.9),
+            vjust = -0.3,
+            fontface = "bold",
+            size = 3.5) +
+  
+  facet_wrap(~ grupo, scales = "free_y") +
+  
+  theme_bw(base_size = 14) +
+  labs(
+    title = "Entrapment por workflow y grupo",
+    x = "Workflow",
+    y = "% Entrapment"
+  ) +
+  
+  # Para que las etiquetas no se corten
+  expand_limits(y = max(resultados_globales$percent_entrapment) * 1.15)
+
+# =====================================================
+# ANALISIS DE CALIDAD SOLO PARA WF_C_Tuned POR GRUPO
+# =====================================================
+
+workflow_interes <- "WF_C_Tuned"
+
+for (g in grupos_grandes) {
+  
+  df_grupo <- all_data %>% filter(group == g)
+  if(nrow(df_grupo) == 0) next
+  
+  # --- DEFINICIONES DE CONSENSUS / GAIN / LOST ---
+  
+  pep_consenso <- df_grupo %>%
+    group_by(Peptide) %>%
+    filter(any(workflow_clean == "WF_A") &
+           any(workflow_clean == workflow_interes)) %>%
+    pull(Peptide) %>% unique()
+  
+  pep_gain <- df_grupo %>%
+    group_by(Peptide) %>%
+    filter(any(workflow_clean == workflow_interes) &
+           !any(workflow_clean == "WF_A")) %>%
+    pull(Peptide) %>% unique()
+  
+  pep_lost <- df_grupo %>%
+    group_by(Peptide) %>%
+    filter(any(workflow_clean == "WF_A") &
+           !any(workflow_clean == workflow_interes)) %>%
+    pull(Peptide) %>% unique()
+  
+  # --- TABLA COMPARATIVA ---
+  
+  
+  
+  # --- CLASIFICACIÓN DE CALIDAD ---
+  
+  df_comp <- df_comp %>%
+    mutate(class = case_when(
+      str_detect(Protein, "p_target") ~ "Entrapment",
+      TRUE ~ "Target"
+    )) %>%
+    mutate(Group_comp2 = case_when(
+      Group_comp == "Gain" & class == "Target" ~ "Gain_clean",
+      Group_comp == "Gain" & class == "Entrapment" ~ "Gain_entrapment",
+      Group_comp == "Lost" ~ "Lost",
+      Group_comp == "Consensus" ~ "Consensus",
+      TRUE ~ "Otros"
+    )) %>%
+    filter(Group_comp2 %in% c("Consensus", "Lost", "Gain_clean", "Gain_entrapment")) %>%
+    filter(!is.na(SpectralSim))
+  
+  # --- FIJAR ORDEN DE FACTORES PARA QUE LOST APAREZCA ---
+  
+  df_comp$Group_comp2 <- factor(
+    df_comp$Group_comp2,
+    levels = c("Consensus", "Gain_clean", "Gain_entrapment", "Lost")
+  )
+  
+  # --- RESUMEN NUMÉRICO ---
+  
+  cat("\n\n==============================\n")
+  cat("GRUPO:", g, "\n")
+  cat("==============================\n")
+  
+  print(
+    df_comp %>%
+      group_by(Group_comp2) %>%
+      summarise(
+        n_PSMs = n(),
+        n_unique_peptides = n_distinct(Peptide),
+        Median_COS = median(SpectralSim, na.rm = TRUE),
+        Mean_COS = mean(SpectralSim, na.rm = TRUE),
+        P5  = quantile(SpectralSim, 0.05),
+        P95 = quantile(SpectralSim, 0.95)
+      )
+  )
+  
+  # --- RIDGEPLOT ---
+  
+  p <- ggplot(df_comp, aes(x = SpectralSim, y = Group_comp2, fill = Group_comp2)) +
+    geom_density_ridges(alpha = 0.7, scale = 0.9) +
+    theme_ridges() +
+    labs(
+      title = paste("Quality Density (COS) —", workflow_interes, "| Grupo:", g),
+      x = "Spectral Similarity (COS)",
+      y = ""
+    ) +
+    scale_fill_manual(values = c(
+      "Consensus"       = "#2c7bb6",
+      "Gain_clean"      = "#1a9641",
+      "Gain_entrapment" = "#fdae61",
+      "Lost"            = "#d7191c"
+    )) +
+    theme(legend.position = "none")
+  print(p)
+}
+
+```
+
